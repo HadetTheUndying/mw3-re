@@ -114,7 +114,7 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
 constexpr const char* kOriginalMark = "rebuild-original-download.txt";
 std::string originals_dir();
 Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Original>& sources, const std::vector<std::string>& more,
-                  const std::string& folder, const Progress& progress, const Meter* meter = nullptr);
+                  const std::string& folder, const Progress& progress, const Meter* meter = nullptr, int search_seconds = 120);
 
 // Whether `bin` is inside the AppImage this program runs from ($APPDIR), so goes away with it.
 bool in_own_mount(const std::string& bin);

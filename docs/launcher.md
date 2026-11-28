@@ -2165,6 +2165,19 @@ game sharing it copies. Today the MechWarrior 1 Remake and MechWarrior 1
 Rebuild list the 1989 source. Checked by the blocked-card test's
 "shared" case (the stand-in copies; no download, no `--look`).
 
+Then the player's own copy, before any download (2.0.0's rule: each game
+uses your own copy if it finds one): the game's own `--setup --search`
+(an installed original, a disc in a drive, an image it knows; the
+setting `game_setup_search_seconds`), then `--look` on what it found. In
+place (the copy in use already) means done; otherwise `--install` from
+where it is, as the files screen's FIND does
+(`original: your own copy at <path> set up: nothing downloaded`). Only
+with no copy found (`original: no copy of yours found`), one not taken,
+or one whose install failed, is anything downloaded. So a player with
+MechWarrior 3 installed from their disc, not linked, is set up from it
+at the launcher's start, never sent a 625 MB download. The order is
+shared copy, own copy, download. Checked by the "own_copy" case.
+
 ### A blocked card (2.3.0, 2026-11-28)
 
 What stops a card's PLAY is its button (`blocked`), the first missing thing

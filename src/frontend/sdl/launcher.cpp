@@ -1946,10 +1946,12 @@ bool Launcher::get_original(int i) {
   const std::vector<std::string> more = status_args(i);
   work_->job_key = "original:" + e.key, work_->setup_key = "setup:" + e.key;
   Work* w = work_.get();
-  work_->start("GETTING THE ORIGINAL GAME FILES", [done, bin, sources, more, folder, w](const own::ProgressFn& f) {
+  const int search = settings::whole(settings::kSearchSeconds);  // the player's own copy looked for first, as FIND does
+  work_->start("GETTING THE ORIGINAL GAME FILES", [done, bin, sources, more, folder, w, search](const own::ProgressFn& f) {
     const upgrades::update::Game g = done->game;
     const sdlfe::games::Meter m = w->meter();
-    *done = sdlfe::games::get_original(bin, sources, more, folder, [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); }, &m);
+    *done = sdlfe::games::get_original(bin, sources, more, folder, [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); }, &m,
+                                       search);
     done->game = g;
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;

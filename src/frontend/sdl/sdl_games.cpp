@@ -716,7 +716,7 @@ std::string originals_dir() {
 }
 
 Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Original>& sources, const std::vector<std::string>& more,
-                  const std::string& folder, const Progress& progress, const Meter* meter) {
+                  const std::string& folder, const Progress& progress, const Meter* meter, int search_seconds) {
   Done d;
   std::error_code ec;
   // First another family game's install of the same original files, copied by the game itself and checked file by
@@ -735,6 +735,41 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
     }
     if (shared.cancelled) return d.cancelled = true, d.words = "canceled", d;
     std::printf("mw3: launcher: original: not shared: %s\n", shared.summary.empty() ? "no answer" : shared.summary.c_str());
+  }
+  // Then the player's own copy, as the game's own search finds it (an installed original, a disc in a drive, an image
+  // it knows): a copy of theirs always wins over a download (2026-11-28; 2.0.0's "each game uses your own copy if it
+  // finds one"). In place (the copy in use already) or installed from where it is, as the files screen's FIND does.
+  {
+    if (progress && !progress(0, "Looking for your copy of the game")) return d.cancelled = true, d.words = "canceled", d;
+    const auto stage = [&](const rekit::SetupMessage& m) { return !progress || progress(0, m.stage.empty() ? "Looking for your copy of the game" : m.stage); };
+    rekit::SetupMessage found;
+    const bool said = kit_setup(bin, {"--search"}, search_seconds, stage, &found);
+    if (found.cancelled) return d.cancelled = true, d.words = "canceled", d;
+    if (said && !found.path.empty()) {
+      std::vector<std::string> args{"--look", found.path};
+      args.insert(args.end(), more.begin(), more.end());
+      rekit::SetupMessage look, done;
+      if (kit_setup(bin, args, 0, stage, &look) && look.ok) {
+        if (look.in_place) {
+          std::printf("mw3: launcher: original: your own copy at %s, in use: nothing downloaded\n", look.where.c_str());
+          return d.ok = true, d.words = look.words, d.where = look.where, d;
+        }
+        args = {"--install", found.path};
+        if (!folder.empty()) args.push_back("--folder"), args.push_back(folder);
+        const auto step = [&](const rekit::SetupMessage& m) { return !progress || progress(m.fraction, m.stage); };
+        if (kit_setup(bin, args, 0, step, &done) && done.ok) {
+          std::printf("mw3: launcher: original: your own copy at %s set up: nothing downloaded\n", found.path.c_str());
+          return d.ok = true, d.words = done.summary, d.where = done.where, d;
+        }
+        if (done.cancelled) return d.cancelled = true, d.words = "canceled", d;
+        std::printf("mw3: launcher: original: your copy at %s could not be set up (%s): downloaded instead\n", found.path.c_str(), done.summary.c_str());
+      } else {
+        if (look.cancelled) return d.cancelled = true, d.words = "canceled", d;
+        std::printf("mw3: launcher: original: the copy found at %s was not taken (%s)\n", found.path.c_str(), look.summary.c_str());
+      }
+    } else {
+      std::printf("mw3: launcher: original: no copy of yours found%s\n", said ? "" : (" (" + found.summary + ")").c_str());
+    }
   }
   const fs::path dir = originals_dir();
   if (fs::exists(dir, ec) && !fs::exists(dir / kOriginalMark, ec) && !fs::is_empty(dir, ec))

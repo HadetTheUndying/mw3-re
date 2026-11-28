@@ -1859,6 +1859,7 @@ TEST(sdl_program_launcher_gets_a_games_original_files) {
                      "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                      "\"needs\": [], \"setup\": 1}';;\n"
                      "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
+                     "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                      "'--setup --look') if [ -f \"$3\" ]; then echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';"
                      " else echo '{\"done\": true, \"ok\": false, \"summary\": \"No such file.\"}'; fi;;\n"
                      "'--setup --install') cp \"$3\" \"$R/handed\"\n";
@@ -1986,6 +1987,7 @@ TEST(sdl_program_launcher_installs_what_a_game_needs) {
                              "  echo '{\"kit\": 1, \"game\": \"" + k + "\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\", \"where\": \"'\"$R\"'/" + k +
                              "\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1}';;\n"
                              "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
+                             "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                              "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy.\", \"into\": \"'\"$R\"'/" + k + "\"}';;\n"
                              "'--setup --install') : > \"$R/" + k + "-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/" + k +
                              "\", \"summary\": \"" + k + " is set up.\"}';;\n*) : > \"$R/played\";;\nesac\nexit 0\n";
@@ -2108,6 +2110,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
     const char* press;     // MW3_LAUNCHER_PRESS in the second run ("" none)
     bool install;          // the second run is btech's first DOWNLOAD instead (MW3_LAUNCHER_GAME_INSTALL)
     bool shared = false;   // btech's --setup --shared copies another game's install of the same files
+    bool own_copy = false; // btech's --setup --search finds the player's own copy
   };
   const Case cases[] = {
       {"installed", true, false, good_sum.c_str(), true, false, true, "", false},
@@ -2117,6 +2120,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
       {"need", true, false, "", false, true, true, "BTECH", false},
       {"need_failed", false, false, "", false, true, false, "", true},
       {"shared", true, false, good_sum.c_str(), true, false, true, "", false, true},
+      {"own_copy", true, false, good_sum.c_str(), true, false, true, "", false, false, true},
   };
   for (const Case& c : cases) {
     const std::string dir = base + "/" + c.name;
@@ -2135,6 +2139,8 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
                                     ? "'--setup --shared') : > \"$R/btech-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/btech\", "
                                       "\"summary\": \"Copied from your other game.\"}';;\n"
                                     : "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n") +
+                             (c.own_copy && k == "btech" ? "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"'\"$R\"'/mycopy\"}';;\n"
+                                                         : "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n") +
                              "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy.\", \"into\": \"'\"$R\"'/" + k + "\"}';;\n"
                              "'--setup --install') : > \"$R/" + k + "-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/" + k +
                              "\", \"summary\": \"" + k + " is set up.\"}';;\n*) : > \"$R/played\";;\nesac\nexit 0\n";
@@ -2215,7 +2221,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
     const size_t fetched = count(log, "original: btech: its game files are missing: fetched without a press");
     const std::string name = c.name;
     if (name == "installed" || name == "linked") {
-      EXPECT(has(log, "original: not shared: no other game holds these original files"));
+      EXPECT(has(log, "original: not shared: no other game holds these original files") && has(log, "original: no copy of yours found"));
       EXPECT(fetched == 1 && has(log, "original: btech: getting its original game files (1 sources: 1 original, 0 compact), on its card"));
       EXPECT(has(log, "original: btech: set up at ") && fs::exists(dir + "/btech-in", ec));
       EXPECT(has(log, "card BTECH: CANCEL") || has(log, "card BTECH: GET GAME FILES"));  // the card, not the work screen
@@ -2235,6 +2241,11 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
       EXPECT(fetched == 1 && has(log, "original: copied from another game's install at ") && fs::exists(dir + "/btech-in", ec));
       const std::string asked = read(dir + "/asked");
       EXPECT(has(asked, "btech --setup --shared") && !has(asked, "btech --setup --look") && !fs::exists(dir + "/tmp/MW3-Rebuild-originals", ec));
+    } else if (name == "own_copy") {  // the player's copy found by the game's own search: set up from it, nothing downloaded
+      EXPECT(fetched == 1 && has(log, "original: your own copy at ") && has(log, "/mycopy set up: nothing downloaded"));
+      const std::string asked = read(dir + "/asked");
+      EXPECT(has(asked, ("btech --setup --install " + dir + "/mycopy").c_str()) && fs::exists(dir + "/btech-in", ec));
+      EXPECT(!has(asked, "MW3-Rebuild-originals") && !fs::exists(dir + "/tmp/MW3-Rebuild-originals", ec));
     } else if (name == "need_failed") {
       EXPECT(has(log, "needs: btech needs btneed, which cannot be installed from here now ("));
       EXPECT(has(log, "needs: BattleTech Rebuild needs Need Rebuild, which can't be downloaded right now (") &&
@@ -2300,6 +2311,7 @@ TEST(sdl_program_launcher_shows_one_bar_for_a_download) {
                            "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                            "\"needs\": [], \"setup\": 1}';;\n"
                            "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
+                           "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                            "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';;\n"
                            "'--setup --install') echo '{\"done\": false, \"at\": 500000, \"stage\": \"Copying the game files\", \"message\": \"\"}'; sleep 1\n"
                            "  : > \"$R/files-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/files\", \"summary\": \"BattleTech is set up.\"}';;\n"
@@ -2466,6 +2478,7 @@ TEST(sdl_program_launcher_takes_a_catalog_while_open) {
                      "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                      "\"needs\": [], \"setup\": 1}';;\n"
                      "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
+                     "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                      "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';;\n"
                      "'--setup --install') cp '" + base + "/cat3.json' \"$R/served.json\"; cp '" + base + "/cat3.json.sig' \"$R/served.json.sig\"\n"
                      "  echo '{\"done\": false, \"at\": 500000, \"stage\": \"Copying\", \"message\": \"\"}'; sleep 3; : > \"$R/files-in\"\n"
