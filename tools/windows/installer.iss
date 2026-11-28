@@ -297,12 +297,14 @@ procedure TakeOver(Root: Integer; const Key, Dir, Uninstaller, What: String);
 var
   App, Exe, Old: String;
   Code, I: Integer;
+  Elevate: Boolean;
 begin
   App := RemoveBackslash(ExpandConstant('{app}'));
   Exe := App + '\mw3launcher.exe';
   Old := Dir + '\mw3launcher.exe';
-  if not (IsAdminInstallMode or (Root = HKCU)) then begin
-    Note('The ' + What + ' installed for all users is still in ' + Dir + '. Remove it in Settings > Apps (it needs administrator rights).');
+  Elevate := not (IsAdminInstallMode or (Root = HKCU));
+  if Elevate and (CompareText(Dir, App) = 0) then begin
+    Note('The ' + What + ' installed for all users is still registered for ' + Dir + '. Remove it in Settings > Apps (it needs administrator rights).');
     exit;
   end;
   if CompareText(Dir, App) = 0 then begin
@@ -321,10 +323,21 @@ begin
     Note('The ' + What + ' in ' + Dir + ' has no uninstaller; it was left there.');
     exit;
   end;
-  Say('running the ' + What + '''s uninstaller: ' + Uninstaller);
-  if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
-    Note('The ' + What + ' in ' + Dir + ' could not be removed (' + SysErrorMessage(Code) + '); remove it in Settings > Apps.');
-    exit;
+  if Elevate then begin
+    { An all-users copy from an "only for me" install (every 2.2.0 player's): its uninstaller asks Windows for
+      administrator rights, one prompt, said on the page first; declined, the note says how to remove it. }
+    WizardForm.StatusLabel.Caption := 'Removing the ' + What + ' installed for all users: Windows asks for permission.';
+    Say('asking Windows for rights to run the ' + What + '''s uninstaller (all users): ' + Uninstaller);
+    if not ShellExec('runas', Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
+      Note('The ' + What + ' installed for all users is still in ' + Dir + ' (' + SysErrorMessage(Code) + '). Remove it in Settings > Apps.');
+      exit;
+    end;
+  end else begin
+    Say('running the ' + What + '''s uninstaller: ' + Uninstaller);
+    if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
+      Note('The ' + What + ' in ' + Dir + ' could not be removed (' + SysErrorMessage(Code) + '); remove it in Settings > Apps.');
+      exit;
+    end;
   end;
   { Inno's uninstaller goes on from a copy of itself in %TEMP%: waited for until its registration is gone. }
   I := 0;

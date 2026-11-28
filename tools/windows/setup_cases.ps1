@@ -15,7 +15,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$New,
   [Parameter(Mandatory = $true)][string]$Version,
-  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
   [string]$Mw3Setup,
   [string]$Mw3AppId = 'B7E5F003-1A2B-4C3D-8E4F-5A6B7C8D9E03',
   [string]$Mw3Dir,
@@ -180,10 +180,10 @@ try {
           Run-Setup $SetupNew 'CURRENTUSER' '' | Out-Null
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
           Expect '3 mode switch up' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-SetupLog', $r.Log, '-LogText', 'also installed in the other mode') }
-      4 { Log 'case 4: all users, then just me (no rights over the other: kept, and said)'
+      4 { Log 'case 4: all users, then just me (the all-users copy removed through one UAC prompt; none here, the shell is elevated)'
           Run-Setup $SetupNew 'ALLUSERS' '' | Out-Null
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
-          Expect '4 mode switch down' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-OtherKept', '-SetupLog', $r.Log, '-LogText', 'installed for all users is still in') }
+          Expect '4 mode switch down' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-SetupLog', $r.Log, '-LogText', 'asking Windows for rights') }
       5 { Log 'case 5: the launcher before 2.3.0, all users, its default folder: moved'
           Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
@@ -227,6 +227,11 @@ try {
           New-Item -ItemType Directory -Force $into | Out-Null
           & tar -x -f $zip.FullName -C $into
           Expect '13 portable layout' @('-Hive', 'None', '-Dir', (Join-Path $into 'BattleTech'), '-Version', $Version, '-Portable') }
+      16 { Log 'case 16: 2.2.0''s path: the launcher before 2.3.0 for all users, then the new Setup with no mode asked (only for me): the old one removed through the UAC prompt'
+          Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
+          Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $r = Run-Setup $SetupNew '' ''
+          Expect '16 2.2.0 all users to the family folder' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'asking Windows for rights') }
       14 { Log 'case 14: no mode asked: only for me, the default'
           $r = Run-Setup $SetupNew '' ''
           Expect '14 default is just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone') }
