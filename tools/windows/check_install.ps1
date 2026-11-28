@@ -10,6 +10,7 @@
 #   check_install.ps1 -Hive None -Failed -OldDir <old folder> -SetupLog <log> -LogText FailForTest
 #   check_install.ps1 ... -AloneKept <MW3 alone's folder>          (its launcher gone, its shortcuts to mw3.exe)
 #   check_install.ps1 ... -Mw3AppId <guid> -Mw3Dir <folder>        (the chain: MechWarrior 3's own registration)
+#   check_install.ps1 ... -OtherKept      (a just-me Setup over an all-users copy: that copy stays)
 # -LauncherAppId / -SharedAppId: the GUIDs (no braces) a test build was made with (/DLauncherAppId= /DSharedAppId=).
 param(
   [string]$LauncherAppId = '5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3',
@@ -18,6 +19,7 @@ param(
   [string]$Dir,
   [string]$Version,
   [switch]$Desktop,
+  [switch]$OtherKept,
   [switch]$OldGone,
   [string]$OldDirGone,
   [string]$OldDir,
@@ -87,7 +89,12 @@ function Add-Check([string]$name, [scriptblock]$test, $right, $wrong) {
 
 if ($Hive -ne 'None') {
   Add-Check 'registered in its hive, at its folder' { param($x) Same (Reg-Dir $x[0] $LauncherAppId) $x[1] } @($Hive, $Dir) @((Other $Hive), $Dir)
-  Add-Check 'one launcher registration (none in the other hive)' { param($h) -not (Reg-Dir $h $LauncherAppId) } (Other $Hive) $Hive
+  if ($OtherKept) {
+    # A just-me Setup over an all-users copy: no rights to change it, so it stays (and the last page says so).
+    Add-Check 'the other mode''s copy kept' { param($g) [bool](Reg-Dir (Other $Hive) $g) } $LauncherAppId $SharedAppId
+  } else {
+    Add-Check 'one launcher registration (none in the other hive)' { param($h) -not (Reg-Dir $h $LauncherAppId) } (Other $Hive) $Hive
+  }
   Add-Check 'its uninstaller in its folder' { param($d) @(Get-ChildItem -LiteralPath $d -Filter 'unins*.exe' -ErrorAction SilentlyContinue).Count -ge 1 } $Dir "$Dir-wrong"
   Add-Check 'Start-menu shortcut to it' { param($t) Same (Lnk-Target (Join-Path (Programs $Hive) 'BattleTech.lnk')) $t } "$Dir\mw3launcher.exe" "$Dir-wrong\mw3launcher.exe"
   if ($Desktop) {

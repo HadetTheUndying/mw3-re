@@ -1802,7 +1802,14 @@ passes. Test builds take `/DLauncherAppId=` and `/DSharedAppId=` (stand-ins, so 
 on the reference PC is never touched) and `/DFailForTest` (fails after its files). The cases: all users, just
 me, a mode switch, a self-update, the portable copy, a forced failure, and the chain (a 1.8.2 alone install,
 its launcher's update to this one, then MechWarrior 3 alone's new Setup: one MW3 registration and one launcher
-registration, both working).
+registration, both working). `tools/windows/setup_cases.ps1` runs the headless ones (13 cases: fresh in
+each mode, both mode switches, the old launcher moved in each mode and updated in place, 1.2.4's shape, MechWarrior 3
+alone handed back with and without rights, the forced failure, the chain with MechWarrior 3's new Setup, the
+portable zip's layout), every Setup built there with stand-in AppIds, the old ones from git (the launcher's before
+2.3.0, MechWarrior 3 alone 1.8.2's) and installed into a scratch folder named like the old default. The shortcuts
+of the names the Setups use are saved first and put back byte for byte after every case, and the real
+MechWarrior 3 Rebuild folder and registration are compared before and after. The self-update and the portable
+copy's update go through the launcher's UPDATE screen, so they are run by hand.
 
 ## Two homes for every release (2026-11-22)
 

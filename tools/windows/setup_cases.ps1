@@ -1,0 +1,243 @@
+# Runs the launcher Setup's cases (docs/launcher.md, The launcher's Setup) on a Windows machine, headless, each
+# checked by check_install.ps1 -Breaks. Every Setup here is built with stand-in AppIds, so no real registration is
+# read or changed: the "old shared" registration is a stand-in GUID too, installed first by the case that needs it.
+# Shortcuts of the names the Setups use (BattleTech, MechWarrior 3, the read-mes) in the Start menu and desktop of
+# both modes are saved first and put back at the end, byte for byte, with the install folders made by the cases
+# removed; the real MechWarrior 3 Rebuild folder and its registration are compared before and after.
+#
+#   setup_cases.ps1 -Work <empty scratch folder> -New <package folder: ...\MW3-Rebuild-<v>-win64\BattleTech>
+#                   -Version <v> [-Cases 1,2,...] [-Mw3Setup <MechWarrior 3's Setup built with /DSharedAppId=the
+#                   stand-in below> -Mw3AppId <its stand-in AppId> -Mw3Dir <where it installs>]
+# Run it from the checkout (tools\windows is found beside it), in an administrator shell (the all-users cases).
+param(
+  [Parameter(Mandatory = $true)][string]$Work,
+  [Parameter(Mandatory = $true)][string]$New,
+  [Parameter(Mandatory = $true)][string]$Version,
+  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
+  [string]$Mw3Setup,
+  [string]$Mw3AppId,
+  [string]$Mw3Dir,
+  [string]$Iscc = 'iscc'
+)
+$ErrorActionPreference = 'Stop'
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Repo = Resolve-Path (Join-Path $Here '..\..')
+$TL = 'B7E5F001-1A2B-4C3D-8E4F-5A6B7C8D9E01'   # the launcher's AppId, stand-in
+$TS = 'B7E5F002-1A2B-4C3D-8E4F-5A6B7C8D9E02'   # the old shared AppId, stand-in
+$RealShared = '920C98A6-550D-41A3-839E-540B93B8F40D'
+$Uninstall = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+$Check = Join-Path $Here 'check_install.ps1'
+
+if (Test-Path $Work) { if (@(Get-ChildItem -Force $Work).Count) { throw "$Work is not empty" } }
+New-Item -ItemType Directory -Force $Work | Out-Null
+$PF = Join-Path $Work 'pf'                       # stand-in parent of the old installs
+$OldDefault = Join-Path $PF 'MechWarrior 3 Rebuild'  # the old default folder's name, never the real one
+$Chosen = Join-Path $PF 'Chosen Folder'
+$NewAll = Join-Path $env:ProgramFiles 'BattleTech'
+$NewMe = Join-Path $env:LOCALAPPDATA 'Programs\BattleTech'
+foreach ($d in $NewAll, $NewMe) { if (Test-Path $d) { throw "$d exists already: these cases install there; move it first" } }
+foreach ($g in $TL, $TS) {
+  foreach ($k in "HKLM:\$Uninstall\{$g}_is1", "HKCU:\$Uninstall\{$g}_is1") { if (Test-Path $k) { throw "a stand-in registration is left from an earlier run: $k" } }
+}
+
+function Log([string]$s) { Write-Host $s; Add-Content -LiteralPath (Join-Path $Work 'cases.log') -Value $s }
+
+# --- The real install, compared at the end -------------------------------------------------------------
+function Real-State() {
+  $lines = @()
+  foreach ($k in "HKLM:\$Uninstall\{$RealShared}_is1", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{$RealShared}_is1", "HKCU:\$Uninstall\{$RealShared}_is1") {
+    if (Test-Path $k) { $p = Get-ItemProperty $k; $lines += "$k = $($p.'Inno Setup: App Path') $($p.DisplayVersion)" }
+  }
+  $real = Join-Path $env:ProgramFiles 'MechWarrior 3 Rebuild'
+  if (Test-Path $real) {
+    $lines += Get-ChildItem -LiteralPath $real -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
+  }
+  return $lines
+}
+$RealBefore = Real-State
+
+# --- Shortcuts saved, and put back ---------------------------------------------------------------------
+$LinkDirs = @{
+  'Programs' = [Environment]::GetFolderPath('Programs'); 'CommonPrograms' = [Environment]::GetFolderPath('CommonPrograms')
+  'Desktop' = [Environment]::GetFolderPath('DesktopDirectory'); 'CommonDesktop' = [Environment]::GetFolderPath('CommonDesktopDirectory')
+  'Pins' = (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
+}
+$LinkNames = @('BattleTech.lnk', 'MechWarrior 3.lnk', 'MechWarrior 3 Rebuild - Read me.lnk', 'BattleTech - Read me.lnk', 'BattleTech setup-cases pin.lnk')
+$Saved = Join-Path $Work 'saved-links'
+$SavedList = @()
+foreach ($k in $LinkDirs.Keys) {
+  foreach ($n in $LinkNames) {
+    $f = Join-Path $LinkDirs[$k] $n
+    if (Test-Path -LiteralPath $f) {
+      New-Item -ItemType Directory -Force (Join-Path $Saved $k) | Out-Null
+      Copy-Item -LiteralPath $f (Join-Path $Saved $k)
+      $SavedList += [pscustomobject]@{ Dir = $k; Name = $n; Hash = (Get-FileHash -LiteralPath $f).Hash }
+    }
+  }
+}
+Log ("saved {0} shortcuts: {1}" -f $SavedList.Count, (($SavedList | ForEach-Object { "$($_.Dir)\$($_.Name)" }) -join ', '))
+function Restore-Links() {
+  foreach ($k in $LinkDirs.Keys) {
+    foreach ($n in $LinkNames) { $f = Join-Path $LinkDirs[$k] $n; if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+  }
+  foreach ($s in $SavedList) { Copy-Item -LiteralPath (Join-Path (Join-Path $Saved $s.Dir) $s.Name) $LinkDirs[$s.Dir] }
+}
+
+# --- The Setups ------------------------------------------------------------------------------------------
+$Iss = Join-Path $Work 'iss'
+New-Item -ItemType Directory -Force $Iss | Out-Null
+Copy-Item (Join-Path $Here 'mw3.ico') $Iss
+Copy-Item (Join-Path $Here 'installer.iss') (Join-Path $Iss 'new.iss')
+# The launcher's Setup before 2.3.0 and MechWarrior 3 alone 1.8.2's, their AppId the stand-in.
+function From-Git([string]$ref, [string]$to) {
+  $text = & git -C $Repo show "${ref}:tools/windows/installer.iss"
+  if ($LASTEXITCODE) { throw "git show ${ref} failed" }
+  ($text -join "`r`n").Replace($RealShared, $TS) | Set-Content -LiteralPath $to -Encoding UTF8
+}
+From-Git 'cf38b1c2a' (Join-Path $Iss 'old-launcher.iss')
+From-Git 'v1.8.2' (Join-Path $Iss 'alone.iss')
+
+# Package folders: the new one as built; the old launcher's (the same files: a real program for --version);
+# 1.2.4's shape (the games beside it); MechWarrior 3 alone's (mw3.exe and its launcher, no mw3pm.exe).
+function Dist([string]$name, [string[]]$extra) {
+  $d = Join-Path $Work "dist-$name"
+  Copy-Item -Recurse $New $d
+  foreach ($e in $extra) { Copy-Item (Join-Path $New 'mw3launcher.exe') (Join-Path $d $e) }
+  return $d
+}
+$DistOld = Dist 'old' @()
+$Dist124 = Dist '124' @('mw3.exe', 'mw3pm.exe')
+$DistAlone = Dist 'alone' @('mw3.exe')
+function Build([string]$iss, [string]$out, [string[]]$defs) {
+  $a = @('/Qp', "/O$out") + $defs + @((Join-Path $Iss $iss))
+  $said = & $Iscc @a 2>&1
+  if ($LASTEXITCODE) { $said | ForEach-Object { Write-Host $_ }; throw "iscc $iss failed ($LASTEXITCODE)" }
+  return (Get-ChildItem -LiteralPath $out -Filter *.exe | Select-Object -First 1).FullName
+}
+$S = Join-Path $Work 'setups'
+$SetupNew = Build 'new.iss' "$S\new" @("/DAppVersion=$Version", "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS")
+$SetupFail = Build 'new.iss' "$S\fail" @("/DAppVersion=$Version", "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", '/DFailForTest')
+$SetupOld = Build 'old-launcher.iss' "$S\old" @('/DAppVersion=2.2.0-stand-in', "/DDist=$DistOld")
+$Setup124 = Build 'old-launcher.iss' "$S\old124" @('/DAppVersion=1.2.4-stand-in', "/DDist=$Dist124")
+$SetupAlone = Build 'alone.iss' "$S\alone" @('/DAppVersion=1.8.2-stand-in', "/DDist=$DistAlone", '/DStem=MW3-alone')
+Log "built: $SetupNew, $SetupFail, $SetupOld, $Setup124, $SetupAlone"
+
+# --- Running and cleaning ----------------------------------------------------------------------------------
+$n = 0
+function Run-Setup([string]$exe, [string]$mode, [string]$dir) {
+  $script:n++
+  $log = Join-Path $Work ("setup-{0:D2}.log" -f $script:n)
+  $line = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /$mode /LOG=`"$log`""
+  if ($dir) { $line += " /DIR=`"$dir`"" }
+  $p = Start-Process -FilePath $exe -ArgumentList $line -Wait -PassThru
+  Log "  ran $(Split-Path -Leaf (Split-Path -Parent $exe)) /$mode$(if ($dir) { " /DIR=$dir" }): exit $($p.ExitCode), log $log"
+  return [pscustomobject]@{ Code = $p.ExitCode; Log = $log }
+}
+function Uninstall-All() {
+  foreach ($g in @($TL, $TS) + $(if ($Mw3AppId) { @($Mw3AppId) } else { @() })) {
+    foreach ($k in "HKLM:\$Uninstall\{$g}_is1", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{$g}_is1", "HKCU:\$Uninstall\{$g}_is1") {
+      if (-not (Test-Path $k)) { continue }
+      $u = ((Get-ItemProperty $k).UninstallString).Trim('"')
+      if (Test-Path -LiteralPath $u) { Start-Process -FilePath $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait | Out-Null }
+      for ($i = 0; $i -lt 120 -and (Test-Path $k); $i++) { Start-Sleep -Milliseconds 500 }
+      if (Test-Path $k) { Remove-Item $k -Recurse -Force; Log "  (removed a stuck stand-in key $k)" }
+    }
+  }
+  # Only the folders these cases make.
+  foreach ($d in $PF, $NewAll, $NewMe, $(if ($Mw3Dir) { $Mw3Dir })) { if ($d -and (Test-Path -LiteralPath $d)) { Remove-Item -LiteralPath $d -Recurse -Force } }
+  Restore-Links
+}
+function Pin-To([string]$exe) {
+  New-Item -ItemType Directory -Force $LinkDirs['Pins'] | Out-Null
+  $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $LinkDirs['Pins'] 'BattleTech setup-cases pin.lnk'))
+  $l.TargetPath = $exe; $l.Save()
+}
+$results = @()
+function Expect([string]$name, [string[]]$checkArgs) {
+  $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-LauncherAppId', $TL, '-SharedAppId', $TS, '-Breaks') + $checkArgs
+  $out = & powershell @a
+  $code = $LASTEXITCODE
+  $out | ForEach-Object { Log "    $_" }
+  $script:results += [pscustomobject]@{ Case = $name; Ok = ($code -eq 0) }
+  Log ("  {0}: {1}" -f $name, $(if ($code -eq 0) { 'PASS' } else { 'FAIL' }))
+}
+
+try {
+  foreach ($c in $Cases) {
+    Uninstall-All
+    switch ($c) {
+      1 { Log 'case 1: all users, nothing before'
+          $r = Run-Setup $SetupNew 'ALLUSERS' ''
+          Expect '1 all users' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone') }
+      2 { Log 'case 2: just me, nothing before'
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '2 just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone') }
+      3 { Log 'case 3: just me, then all users (one launcher left)'
+          Run-Setup $SetupNew 'CURRENTUSER' '' | Out-Null
+          $r = Run-Setup $SetupNew 'ALLUSERS' ''
+          Expect '3 mode switch up' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-SetupLog', $r.Log, '-LogText', 'also installed in the other mode') }
+      4 { Log 'case 4: all users, then just me (no rights over the other: kept, and said)'
+          Run-Setup $SetupNew 'ALLUSERS' '' | Out-Null
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '4 mode switch down' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-OtherKept', '-SetupLog', $r.Log, '-LogText', 'installed for all users is still in') }
+      5 { Log 'case 5: the launcher before 2.3.0, all users, its default folder: moved'
+          Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
+          Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $r = Run-Setup $SetupNew 'ALLUSERS' ''
+          Expect '5 old launcher moved (all users)' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault) }
+      6 { Log 'case 6: the launcher before 2.3.0, just me, its default folder: moved'
+          Run-Setup $SetupOld 'CURRENTUSER' $OldDefault | Out-Null
+          Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '6 old launcher moved (just me)' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault) }
+      7 { Log 'case 7: the launcher before 2.3.0 in a folder the player chose: updated in place'
+          Run-Setup $SetupOld 'CURRENTUSER' $Chosen | Out-Null
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '7 old launcher in place' @('-Hive', 'HKCU', '-Dir', $Chosen, '-Version', $Version, '-Desktop', '-OldGone', '-SetupLog', $r.Log, '-LogText', 'registration removed (the same folder)') }
+      8 { Log 'case 8: 1.2.4 (the games beside the launcher), just me: moved, the games not carried'
+          Run-Setup $Setup124 'CURRENTUSER' $OldDefault | Out-Null
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '8 1.2.4 moved' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault) }
+      9 { Log 'case 9: MechWarrior 3 alone 1.8.2, just me: handed back to it'
+          Run-Setup $SetupAlone 'CURRENTUSER' $OldDefault | Out-Null
+          Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '9 alone handed back' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-AloneKept', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'alone''s own launcher removed') }
+      10 { Log 'case 10: MechWarrior 3 alone 1.8.2, all users, then the launcher just me: no rights, left and logged'
+          Run-Setup $SetupAlone 'ALLUSERS' $OldDefault | Out-Null
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '10 alone, no rights' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-SetupLog', $r.Log, '-LogText', 'its launcher left (no administrator rights here)') }
+      11 { Log 'case 11: a Setup that fails after its files: the old launcher kept'
+          Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
+          $r = Run-Setup $SetupFail 'ALLUSERS' ''
+          Expect '11 failure rolled back' @('-Hive', 'None', '-Failed', '-OldDir', $OldDefault, '-Version', $Version, '-SetupLog', $r.Log, '-LogText', 'FailForTest') }
+      12 { if (-not $Mw3Setup) { Log 'case 12: skipped (no -Mw3Setup)'; continue }
+          Log 'case 12: the chain, silent: MechWarrior 3 alone 1.8.2, the launcher, then MechWarrior 3''s new Setup'
+          Run-Setup $SetupAlone 'CURRENTUSER' $OldDefault | Out-Null
+          Run-Setup $SetupNew 'CURRENTUSER' '' | Out-Null
+          $r = Run-Setup $Mw3Setup 'CURRENTUSER' ''
+          Expect '12 chain' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-Mw3AppId', $Mw3AppId, '-Mw3Dir', $Mw3Dir) }
+      13 { Log 'case 13: the portable zip unpacked (its top folder BattleTech)'
+          $zip = Get-ChildItem -LiteralPath (Split-Path -Parent (Split-Path -Parent $New)) -Filter "MW3-Rebuild-*-win64.zip" | Select-Object -First 1
+          $into = Join-Path $PF 'portable'
+          New-Item -ItemType Directory -Force $into | Out-Null
+          & tar -x -f $zip.FullName -C $into
+          Expect '13 portable layout' @('-Hive', 'None', '-Dir', (Join-Path $into 'BattleTech'), '-Version', $Version, '-Portable') }
+    }
+  }
+} finally {
+  Uninstall-All
+  $bad = @()
+  foreach ($s in $SavedList) {
+    $f = Join-Path $LinkDirs[$s.Dir] $s.Name
+    if (-not (Test-Path -LiteralPath $f) -or (Get-FileHash -LiteralPath $f).Hash -ne $s.Hash) { $bad += "$($s.Dir)\$($s.Name)" }
+  }
+  if ($bad.Count) { Log "SHORTCUTS NOT PUT BACK: $($bad -join ', ') (copies in $Saved)" } else { Log "shortcuts put back: $($SavedList.Count), byte for byte" }
+  $RealAfter = Real-State
+  if (Compare-Object @($RealBefore) @($RealAfter)) { Log 'THE REAL INSTALL CHANGED:'; Compare-Object @($RealBefore) @($RealAfter) | ForEach-Object { Log "  $($_.SideIndicator) $($_.InputObject)" } }
+  else { Log "the real install unchanged ($($RealBefore.Count) lines)" }
+}
+$failed = @($results | Where-Object { -not $_.Ok })
+Log ("{0} cases, {1} failed{2}" -f $results.Count, $failed.Count, $(if ($failed.Count) { ': ' + (($failed | ForEach-Object { $_.Case }) -join ', ') } else { '' }))
+if ($failed.Count -or $bad.Count) { exit 1 }
+exit 0
