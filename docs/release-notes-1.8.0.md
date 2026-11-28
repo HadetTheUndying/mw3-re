@@ -15,13 +15,6 @@ A launcher release. The games are unchanged.
   it carries, so a copy from any server is safe to use, and a changed one is
   refused. Releases from before signing still install from GitHub.
 
-## The original game's files
-
-- A game's entry in the list can name where its original files may be
-  downloaded. When it does, pressing DOWNLOAD installs the game and then
-  fetches and sets up its files too, checked against their checksum. No game
-  names a source today, so nothing changes yet: you still bring your own copy.
-
 ## Also
 
 - A game you have installed or linked stays on your list even if a later list

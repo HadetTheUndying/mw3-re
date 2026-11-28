@@ -2,21 +2,10 @@
 
 A launcher release. The games are unchanged.
 
-## Downloading the original games
-
-- MechWarrior 3 and Pirate's Moon now name where their original game files
-  can be downloaded (the Internet Archive's copies of the US discs). When you
-  press DOWNLOAD and the game finds no copy of its own (an install, a disc
-  image, a folder you pointed it at), the launcher fetches the original files,
-  checks them against their checksum and sets them up, music included.
-- If you already have the game, nothing extra is downloaded. To use your own
-  copy instead, press the gear, then GAME FILES > CHANGE.
-
 ## One progress bar
 
 - Each press of DOWNLOAD, UPDATE or UPDATE ALL, and the launcher's own update,
-  now shows one bar and one line for everything it fetches: the game, its
-  original files and their setup. For example: "MechWarrior 3: 287 of 668 MB ·
+  now shows one bar and one line for everything it fetches. For example: "MechWarrior 3: 287 of 668 MB ·
   4.1 MB/s · about 2 min left", with a smaller line naming the part under way.
 - "waiting for the server..." shows when no data has arrived for 10 seconds.
 - CANCEL keeps what is already installed.

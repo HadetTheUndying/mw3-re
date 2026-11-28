@@ -7,10 +7,9 @@ A small launcher release. The games are unchanged.
 - The MechWarrior 1 Remake runs on MechWarrior 3 and Pirate's Moon. Pressing
   its DOWNLOAD without them now asks once: "MechWarrior 1 Remake needs
   MechWarrior 3 and Pirate's Moon. Install all three? Up to N MB." INSTALL
-  ALL installs each one as its own DOWNLOAD would, original files included
-  when you don't have a copy, then the Remake, with one progress bar.
-- Any you already have are not downloaded again, and a disc in a drive is
-  still used first.
+  ALL installs each one as its own DOWNLOAD would, then the Remake, with one
+  progress bar.
+- Any you already have are not downloaded again.
 - CANCEL stops there and keeps what is already installed.
 
 ## Fixed

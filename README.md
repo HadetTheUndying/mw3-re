@@ -128,10 +128,8 @@ are missing, after one question with the total size; on a Mac an install no
 longer sits at 100% for about 10 seconds.
 
 **2.0.0 (2026-11-27)** (the full notes are in
-[docs/release-notes-2.0.0.md](docs/release-notes-2.0.0.md)): DOWNLOAD fetches
-a game's original files when you don't already have them, with a compact copy
-on reverse-engineered.com for MechWarrior 3 and Pirate's Moon, and a disc in a
-drive used first; one progress bar with size, speed and time left; a dropped
+[docs/release-notes-2.0.0.md](docs/release-notes-2.0.0.md)): one progress bar
+with size, speed and time left; a dropped
 download picks up where it stopped; the games list has sections, updates
 without a restart and shows only your installed games offline; a crash at quit
 after the sound output changed is fixed; a settings file for the launcher's
@@ -142,8 +140,7 @@ Remake 1.1.5: press UPDATE ALL.
 [docs/release-notes-1.8.0.md](docs/release-notes-1.8.0.md)): where the launcher
 looks is data now (reverse-engineered.com first, then GitHub and the backup),
 and the games list and every release's checksums are signed, so a copy from any
-server is checked before use. A game's entry can also name where its original
-files may be fetched; none does yet.
+server is checked before use.
 
 **1.7.1 (2026-11-26)** (the full notes are in
 [docs/release-notes-1.7.1.md](docs/release-notes-1.7.1.md)): the launcher no

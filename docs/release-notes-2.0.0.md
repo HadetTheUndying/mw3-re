@@ -5,22 +5,12 @@ A launcher release, with new versions of the games beside it: MechWarrior 3
 launcher, press UPDATE ALL. (Launcher 1.9.0 was not released; its changes are
 here too.)
 
-## Downloading the original games
+## Your game files and downloads
 
-- When you press DOWNLOAD and a game finds no copy of its own (an install, a
-  disc, a disc image, a folder you pointed it at), the launcher now fetches
-  the game's original files, checks them against their checksum and sets
-  them up, music included: MechWarrior 3 and Pirate's Moon (the Internet
-  Archive's copies of the US discs), MechWarrior 1 for the Rebuild and the
-  Remake, and The Crescent Hawk's Inception.
-- If you already have the game, nothing extra is downloaded. To use your own
-  copy instead, press the gear, then GAME FILES > CHANGE.
-- A MechWarrior 3 or Pirate's Moon disc in a drive is found and used first,
-  so nothing is downloaded that your disc already has.
-- When the Internet Archive cannot be reached, MechWarrior 3 and Pirate's
-  Moon fall back to a compact copy of their original files on
-  reverse-engineered.com (310 MB and 167 MB). The game checks every file
-  before installing it; the result is the same as a disc install.
+- The games set themselves up from your own copy: an installed copy, the
+  original disc or a disc image. To pick the copy a game uses, press the
+  gear, then GAME FILES > CHANGE.
+- A MechWarrior 3 or Pirate's Moon disc in a drive is found and used first.
 - A dropped download picks up where it stopped instead of starting over: it
   is tried again 5 seconds later, up to five times while each try gets
   further.
@@ -28,8 +18,7 @@ here too.)
 ## One progress bar
 
 - Each press of DOWNLOAD, UPDATE or UPDATE ALL, and the launcher's own update,
-  shows one bar and one line for everything it fetches: the game, its
-  original files and their setup. For example: "MechWarrior 3: 287 of 668 MB ·
+  shows one bar and one line for everything it fetches. For example: "MechWarrior 3: 287 of 668 MB ·
   4.1 MB/s · about 2 min left", with a smaller line naming the part under way.
 - "waiting for the server..." shows when no data has arrived for 10 seconds.
 - CANCEL keeps what is already installed.
