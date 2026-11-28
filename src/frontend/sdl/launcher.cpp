@@ -3045,6 +3045,15 @@ void Launcher::layout() {
       const std::string ready = "Ready, " + official_words(install_.version, mw3_program_, false) + ": " +
                                 versions_words(install_.version, mw3_program_);
       const std::string sub = install_.ok ? ready + install_.dir : "Not found yet: click to find your game";
+      // MechWarrior 3's and Pirate's Moon's own files missing with a download to get them (2.3.0, as a kit game's card):
+      // GET GAME FILES, not a PLAY that opens their setup; the failure, when one came, on the line under.
+      const auto own_files = [&](Panel& p, int i) {
+        const Blocked b = blocked(i);
+        if (!b.id) return;
+        p.id = b.id, p.label = b.label, p.tip = b.tip;
+        p.lines = {"Game files not here yet", original_failed_[i].empty() ? "Not downloaded yet" : original_failed_[i]};
+        fix_keep(p), update_line(p, i);
+      };
       {  // MechWarrior 3
         Panel& p = pn[0];
         if (games_on_ && o_.game_bin.empty()) {
@@ -3055,6 +3064,7 @@ void Launcher::layout() {
           fix_keep(p);
           update_line(p, 0);
           p.id = kMw3, p.name = button(0), p.upd = 0;
+          own_files(p, 0);
         }
       }
       if (!entries_logged_)
@@ -3077,6 +3087,7 @@ void Launcher::layout() {
                         (pm_dir_.empty() ? "Not found yet: click to find your game" : pm_ready + pm_dir_).c_str());
           update_line(p, 1);
           p.id = kPm, p.name = button(1), p.upd = 1;
+          own_files(p, 1);
         }
       }
       if (!entries_logged_) std::printf("mw3: launcher: footer %s\n", package_words().c_str());
