@@ -1921,6 +1921,7 @@ bool Launcher::get_original(int i) {
     std::printf("mw3: launcher: original: %s: not fetched: its status did not answer (%s)\n", e.key.c_str(), why.c_str());
     return job_drop(i, e.name + " did not say whether it has its game files: GAME FILES on its page finds them"), false;
   }
+  kit_status_[i] = s, kit_known_[i] = true;  // kept: a game installed this run has its card follow it (GET GAME FILES)
   if (s.state != rekit::Status::kMissing) {  // ready, or some there (incomplete): its own GAME FILES, never replaced unasked
     std::printf("mw3: launcher: original: %s: not fetched: it has its game files\n", e.key.c_str());
     return job_drop(i, e.name + " has its game files already: nothing more to download"), false;
