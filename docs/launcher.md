@@ -497,6 +497,32 @@ tables had it, the files' names on every platform) and
 screen, games on demand and an empty folder, byte for byte against the
 build before (66 shots, the version text pinned).
 
+### Release file names (2026-11-28, launcher 2.3.0)
+
+The releases from 2.3.0 on name their files `<Name>-v<version>-<platform>`
+(Mech3-v1.8.3-win64.zip, Mech3-PM-Setup-v1.4.3.exe), and the catalog says so
+in a second key, `files`: `windows`, `mac` and `linux` (the release's file
+for each system, as `assets`), and `windows_setup` (the Windows Setup, for
+the kit's own updates), each a plain file name with `{version}` (the tag less
+its `tag_prefix`, 1.4.3) or `{tag}` in it. `assets` stays as it was, with
+the old names and `{tag}`: every launcher up to 2.2.0 requires `{tag}` in
+each of its three and leaves out an entry that lacks it, so the new names
+could not go there. A launcher from 2.3.0 asks a release for the `files`
+name first and the `assets` one second (`catalog_asset_names`,
+`release_asset`), so releases made before and after the rename both serve.
+A bad `files` (a path, a name without either, a system missing) refuses the
+built-in catalog and is left out of a fetched one, the game kept on its
+`assets`. A game without `files` (Inception Remake, untouched) has its
+`assets` alone. `check_catalog.py` holds both rules at a release.
+
+Checked: `games_catalog_files_come_first` (the order, `{version}`, a release
+with either name, both or neither), `games_catalog_refuses_bad_files` (the
+built-in refused, a fetched one's left out, the game kept) and
+`games_catalog_old_launchers_take_every_entry` (catalog/games.json and the
+built-in read as 2.2.0 reads them: every `assets` with `{tag}`, nothing
+dropped). Breaks: the `assets` name asked first (3 checks), a `/` allowed in
+a name (1).
+
 ### Fetched (2026-11-26, launcher-split.md b7)
 
 A newer catalog comes from the addresses sources.json lists (Where the

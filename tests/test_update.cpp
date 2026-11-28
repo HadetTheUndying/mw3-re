@@ -7,6 +7,7 @@
 
 #include "check.h"
 #include "upgrades/update/games.h"
+#include "upgrades/update/json_reader.h"
 #include "upgrades/update/update.h"
 #include "upgrades/update/sources.h"
 
@@ -318,11 +319,12 @@ TEST(games_tags_and_files) {
   EXPECT(u::game_tag(G::kMw3, "v1.2.4") && !u::game_tag(G::kMw3, "pm-v1.2.3") && !u::game_tag(G::kMw3, "v1.2.4-rc1"));
   EXPECT(u::game_tag(G::kPm, "pm-v1.2.3") && !u::game_tag(G::kPm, "v1.2.3") && !u::game_tag(G::kPm, "mw1-v1.0.6"));
   EXPECT(u::game_tag(G::kMw1, "mw1-v1.0.7") && !u::game_tag(G::kMw1, "mw1-v1.0"));
-  // The names the packaging gives them (docs/release.md); Windows' zip, never its Setup.
-  EXPECT(u::game_asset_name(G::kMw3, "v1.2.4", u::Platform::kWindows) == "MW3-alone-v1.2.4-win64.zip");
-  EXPECT(u::game_asset_name(G::kPm, "pm-v1.2.3", u::Platform::kWindows) == "mw3pm-pm-v1.2.3-win64.zip");
-  EXPECT(u::game_asset_name(G::kPm, "pm-v1.2.3", u::Platform::kMac) == "PM-Rebuild-pm-v1.2.3-mac.dmg");
-  EXPECT(u::game_asset_name(G::kMw1, "mw1-v1.0.7", u::Platform::kLinux) == "MW1-Remake-mw1-v1.0.7-x86_64.AppImage");
+  // The names the packaging gave them up to 2026-11-28 (docs/release.md); Windows' zip, never its Setup. The
+  // catalog's `assets`, always the last name asked (a catalog's `files` come first).
+  EXPECT(u::game_asset_names(G::kMw3, "v1.2.4", u::Platform::kWindows).back() == "MW3-alone-v1.2.4-win64.zip");
+  EXPECT(u::game_asset_names(G::kPm, "pm-v1.2.3", u::Platform::kWindows).back() == "mw3pm-pm-v1.2.3-win64.zip");
+  EXPECT(u::game_asset_names(G::kPm, "pm-v1.2.3", u::Platform::kMac).back() == "PM-Rebuild-pm-v1.2.3-mac.dmg");
+  EXPECT(u::game_asset_names(G::kMw1, "mw1-v1.0.7", u::Platform::kLinux).back() == "MW1-Remake-mw1-v1.0.7-x86_64.AppImage");
   EXPECT(u::game_version("pm-v1.2.3") == "1.2.3" && u::game_version("v1.2.4") == "1.2.4");
   // MW1's prefix has a digit of its own (found on the PC: "1-v1.0.7", and every mw1 tag compared equal).
   EXPECT(u::game_version("mw1-v1.0.7") == "1.0.7" && u::compare_game("mw1-v1.0.7", "mw1-v1.0.6") > 0 &&
@@ -469,7 +471,7 @@ TEST(games_catalog_built_in_as_the_tables_were) {
   };
   for (u::Game g : u::kGames)
     for (u::Platform p : {u::Platform::kWindows, u::Platform::kMac, u::Platform::kLinux})
-      EXPECT(u::game_asset_name(g, "x-v1.2.3", p) == was_asset(g, "x-v1.2.3", p));
+      EXPECT(u::game_asset_names(g, "x-v1.2.3", p).back() == was_asset(g, "x-v1.2.3", p));
 }
 
 // A catalog that is not one the launcher can use is refused, saying which entry and what.
@@ -501,6 +503,131 @@ TEST(games_catalog_refuses_bad_entries) {
   u::Catalog c;
   std::string why;
   EXPECT(!u::parse_catalog("[]", &c, &why) && why == "not a catalog (an object)");
+}
+
+// The release names from launcher 2.3.0 (2026-11-28, kit DESIGN.md Release file names): a game's `files` asked first,
+// "{version}" its tag less the prefix, its `assets` (the names launchers up to 2.2.0 read) after; a bad `files` refuses
+// the built-in catalog and is left out of a fetched one, the game kept with its `assets`.
+namespace {
+const char* const kPmFiles =
+    "\"files\": {\"windows\": \"Mech3-PM-v{version}-win64.zip\", \"windows_setup\": \"Mech3-PM-Setup-v{version}.exe\", "
+    "\"mac\": \"Mech3-PM-v{version}-mac.dmg\", \"linux\": \"Mech3-PM-v{version}-x86_64.AppImage\"}, ";
+// The built-in catalog with `files` put in pm's entry (`files` its text).
+std::string catalog_with_pm_files(const std::string& files) {
+  std::string text = u::builtin_catalog_text();
+  const size_t at = text.find("\"tag_prefix\": \"pm-v\"");
+  EXPECT(at != std::string::npos);
+  if (at != std::string::npos) text.insert(at, files);
+  return text;
+}
+u::Release release_with(const std::string& tag, const std::vector<std::string>& names) {
+  u::Release r;
+  r.tag = tag;
+  for (const std::string& n : names) r.assets.push_back({n, "https://github.com/x/" + n, 31457280});
+  return r;
+}
+}  // namespace
+
+TEST(games_catalog_files_come_first) {
+  using P = u::Platform;
+  u::Catalog c;
+  std::string why;
+  EXPECT(u::parse_catalog(catalog_with_pm_files(kPmFiles), &c, &why) && c.games.size() == 6);
+  if (c.games.size() != 6) return std::printf("  %s\n", why.c_str()), void();
+  const u::CatalogGame& pm = c.games[1];
+  EXPECT(pm.key == "pm" && pm.windows_setup == "Mech3-PM-Setup-v{version}.exe" && pm.file[2] == "Mech3-PM-v{version}-x86_64.AppImage");
+  EXPECT(u::catalog_asset_names(pm, "pm-v1.4.3", P::kMac) == std::vector<std::string>({"Mech3-PM-v1.4.3-mac.dmg", "PM-Rebuild-pm-v1.4.3-mac.dmg"}));
+  EXPECT(u::catalog_asset_names(pm, "pm-v1.4.3", P::kWindows) == std::vector<std::string>({"Mech3-PM-v1.4.3-win64.zip", "mw3pm-pm-v1.4.3-win64.zip"}));
+  EXPECT(u::catalog_file_name(pm.windows_setup, "pm-v1.4.3", pm.tag_prefix) == "Mech3-PM-Setup-v1.4.3.exe");
+  // A game with no `files`: its `assets` alone.
+  EXPECT(u::catalog_asset_names(c.games[0], "v1.8.3", P::kLinux) == std::vector<std::string>({"MW3-alone-v1.8.3-x86_64.AppImage"}));
+  // A release with the new names, the old, both, neither (a release made before 2.3.0, or one by a kit that names
+  // only the new).
+  const auto names = u::catalog_asset_names(pm, "pm-v1.4.3", P::kMac);
+  const u::Release both = release_with("pm-v1.4.3", {"PM-Rebuild-pm-v1.4.3-mac.dmg", "Mech3-PM-v1.4.3-mac.dmg"});
+  const u::Release old = release_with("pm-v1.4.3", {"PM-Rebuild-pm-v1.4.3-mac.dmg", "mw3pm-pm-v1.4.3-win64.zip"});
+  const u::Release fresh = release_with("pm-v1.4.3", {"Mech3-PM-v1.4.3-mac.dmg"});
+  EXPECT(u::release_asset(both, names) && u::release_asset(both, names)->name == "Mech3-PM-v1.4.3-mac.dmg");
+  EXPECT(u::release_asset(old, names) && u::release_asset(old, names)->name == "PM-Rebuild-pm-v1.4.3-mac.dmg");
+  EXPECT(u::release_asset(fresh, names) && u::release_asset(fresh, names)->name == "Mech3-PM-v1.4.3-mac.dmg");
+  EXPECT(!u::release_asset(release_with("pm-v1.4.3", {"Mech3-PM-v1.4.3-win64.zip"}), names));
+  // {tag} in `files` as well, and every {version} filled; a name the same as the old one asked once.
+  EXPECT(u::catalog_file_name("A-{tag}-{version}-{version}.zip", "pm-v1.4.3", "pm-v") == "A-pm-v1.4.3-1.4.3-1.4.3.zip");
+  EXPECT(u::parse_catalog(catalog_with_pm_files("\"files\": {\"windows\": \"mw3pm-{tag}-win64.zip\", \"mac\": \"M-{tag}.dmg\", "
+                                                "\"linux\": \"L-{version}.AppImage\"}, "),
+                          &c, &why));
+  EXPECT(c.games.size() == 6 && u::catalog_asset_names(c.games[1], "pm-v1.4.3", P::kWindows) == std::vector<std::string>({"mw3pm-pm-v1.4.3-win64.zip"}) &&
+         c.games[1].windows_setup.empty());
+}
+
+TEST(games_catalog_refuses_bad_files) {
+  auto refused = [](const std::string& files, const char* says) {
+    u::Catalog c;
+    std::string why;
+    const bool ok = u::parse_catalog(catalog_with_pm_files(files), &c, &why);
+    std::printf("  %s -> %s\n", says, why.c_str());
+    EXPECT(!ok && why.find("(pm)") != std::string::npos && why.find(says) != std::string::npos);
+  };
+  const std::string tail = "\"mac\": \"M-{version}.dmg\", \"linux\": \"L-{version}.AppImage\"}, ";
+  refused("\"files\": {\"windows\": \"../W-{version}.zip\", " + tail, "files windows is not a file name with {version} or {tag}");
+  refused("\"files\": {\"windows\": \"win/W-{version}.zip\", " + tail, "files windows is not a file name");
+  refused("\"files\": {\"windows\": \"C:W-{version}.zip\", " + tail, "files windows is not a file name");
+  refused("\"files\": {\"windows\": \"W.zip\", " + tail, "files windows is not a file name with {version} or {tag}");
+  refused("\"files\": {\"windows\": 7, " + tail, "files windows is not a file name");
+  refused("\"files\": {\"windows\": \"W-{version}.zip\", \"windows_setup\": \"S.exe\", " + tail, "files windows_setup is not a file name");
+  refused("\"files\": {\"windows\": \"W-{version}.zip\", \"mac\": \"M-{version}.dmg\"}, ", "files has no linux");
+  refused("\"files\": [\"W-{version}.zip\"], ", "files is not an object");
+  // A fetched catalog: the names left out, the game kept on its `assets`.
+  std::string text = catalog_with_pm_files("\"files\": {\"windows\": \"W.zip\", " + tail);
+  text.replace(text.find("\"revision\": "), 12, "\"revision\": 9");  // any revision; the reading is what is checked
+  u::Catalog c;
+  std::vector<std::string> ignored;
+  std::string why;
+  EXPECT(u::read_fetched_catalog(text, "2.3.0", &c, &ignored, &why));
+  for (const std::string& i : ignored) std::printf("  left out: %s\n", i.c_str());
+  bool said = false;
+  for (const std::string& i : ignored) said = said || i.find("(pm): files windows is not a file name with {version} or {tag} (left out, the game kept)") != std::string::npos;
+  EXPECT(said && c.games.size() == 6 && c.games[1].key == "pm" && c.games[1].file[0].empty() && c.games[1].file[1].empty());
+  EXPECT(c.games.size() == 6 && u::catalog_asset_names(c.games[1], "pm-v1.4.3", u::Platform::kMac) ==
+                                   std::vector<std::string>({"PM-Rebuild-pm-v1.4.3-mac.dmg"}));
+}
+
+// The live catalog (catalog/games.json) and the built-in, read as launchers up to 2.2.0 read them (lead 2026-11-28):
+// every game's `assets` a name for each platform with {tag} in it, so no entry is dropped and nothing in the list
+// changes for an older launcher once the catalog carries `files`. And this launcher takes every entry of both.
+TEST(games_catalog_old_launchers_take_every_entry) {
+  namespace d = u::detail;
+  const std::string live_path = std::string(MW3_TEST_FIXTURES) + "/../../catalog/games.json";
+  std::ifstream in(live_path, std::ios::binary);
+  const std::string live((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT(!live.empty());
+  for (const auto& [name, text] : {std::pair<const char*, std::string>{"live", live}, {"built-in", u::builtin_catalog_text()}}) {
+    d::Json root;
+    d::Reader r(text);
+    EXPECT(r.value(&root) && r.end());
+    const d::Json* games = root.at("games");
+    EXPECT(games && games->type == d::Json::kArray && !games->items.empty());
+    if (!games) continue;
+    int with_files = 0;
+    for (const d::Json& g : games->items) {  // the 2.2.0 reader's check (games.cpp, "assets"), as it was
+      const d::Json* key = g.at("key");
+      const d::Json* assets = g.at("assets");
+      bool ok = assets && assets->type == d::Json::kObject;
+      for (const char* p : {"windows", "mac", "linux"}) {
+        const d::Json* a = ok ? assets->at(p) : nullptr;
+        ok = ok && a && a->type == d::Json::kString && a->s.find("{tag}") != std::string::npos;
+      }
+      if (!ok) std::printf("  %s: %s's assets would be dropped by a launcher up to 2.2.0\n", name, key ? key->s.c_str() : "?");
+      EXPECT(ok);
+      with_files += g.at("files") != nullptr;
+    }
+    u::Catalog c;
+    std::vector<std::string> ignored;
+    std::string why;
+    EXPECT(u::read_fetched_catalog(text, "2.3.0", &c, &ignored, &why) && ignored.empty() && c.games.size() == games->items.size());
+    for (const std::string& i : ignored) std::printf("  %s left out: %s\n", name, i.c_str());
+    std::printf("  %s: %zu games, %d with files, every one taken\n", name, games->items.size(), with_files);
+  }
 }
 
 // A fetched catalog (b7): a bad or untrusted entry left out and the rest kept; merged over the built-in one only

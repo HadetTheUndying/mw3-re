@@ -126,6 +126,32 @@ void read_original(const Json& o, const std::string& key, std::vector<CatalogGam
 
 namespace {
 
+// A game's "files": windows, mac and linux, windows_setup if there, each a plain file name holding {version} or
+// {tag}. Any wrong: none taken, `bad` says why.
+void read_files(const Json& files, CatalogGame* g, std::string* bad) {
+  const auto plain = [](const std::string& n) {
+    if (n.empty() || n.size() > 128 || n.find("..") != std::string::npos) return false;
+    if (n.find("{version}") == std::string::npos && n.find("{tag}") == std::string::npos) return false;
+    for (char c : n)
+      if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < ' ') return false;
+    return true;
+  };
+  if (files.type != Json::kObject) return void(*bad = "files is not an object");
+  std::string got[4];
+  const char* const kKeys[] = {"windows", "mac", "linux", "windows_setup"};  // Platform's order, then the Setup
+  for (int k = 0; k < 4; ++k) {
+    const Json* v = files.at(kKeys[k]);
+    if (!v) {
+      if (k < 3) return void(*bad = std::string("files has no ") + kKeys[k]);
+      continue;
+    }
+    if (v->type != Json::kString || !plain(v->s)) return void(*bad = std::string("files ") + kKeys[k] + " is not a file name with {version} or {tag}");
+    got[k] = v->s;
+  }
+  for (int k = 0; k < 3; ++k) g->file[k] = got[k];
+  g->windows_setup = got[3];
+}
+
 // The catalog read; `ignored` null: the built-in's strict reading (any bad entry fails it all), else a fetched one's
 // (a bad entry left out, said there).
 bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::vector<std::string>* ignored) {
@@ -227,6 +253,14 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
       for (int p = 0; p < 3; ++p) {
         if (!a.text(kPlatforms[p], &g.asset[p])) return false;
         if (g.asset[p].find("{tag}") == std::string::npos) return a.fail(std::string(kPlatforms[p]) + " has no {tag}");
+      }
+      if (const Json* files = j.at("files")) {  // bad: the whole refused (strict) or the names left out, the game kept
+        std::string bad_files;
+        read_files(*files, &g, &bad_files);
+        if (!bad_files.empty()) {
+          if (!ignored) return f.fail(bad_files);
+          ignored->push_back(f.where + ": " + bad_files + " (left out, the game kept)");
+        }
       }
       if (const Json* needs = j.at("needs")) {
         if (needs->type != Json::kArray) return f.fail("needs is not a list");
@@ -524,17 +558,33 @@ bool game_tag(Game g, const std::string& tag) {
   return package_tag("v" + tag.substr(prefix.size()));
 }
 
-std::string game_asset_name(Game g, const std::string& tag, Platform p) {
-  std::string name = catalog_game(g).asset[static_cast<int>(p)];
-  return name.replace(name.find("{tag}"), 5, tag);
+std::string catalog_file_name(const std::string& pattern, const std::string& tag, const std::string& prefix) {
+  const std::string version = tag.rfind(prefix, 0) == 0 ? tag.substr(prefix.size()) : tag;
+  std::string out = pattern;
+  for (const auto& [key, value] : {std::pair<std::string, std::string>{"{version}", version}, {"{tag}", tag}})
+    for (size_t at = out.find(key); at != std::string::npos; at = out.find(key, at + value.size())) out.replace(at, key.size(), value);
+  return out;
 }
 
-const Asset* game_asset(Game g, const Release& r, Platform p) {
-  const std::string want = game_asset_name(g, r.tag, p);
-  for (const Asset& a : r.assets)
-    if (a.name == want && !a.url.empty()) return &a;
+std::vector<std::string> catalog_asset_names(const CatalogGame& c, const std::string& tag, Platform p) {
+  std::vector<std::string> out;
+  if (!c.file[static_cast<int>(p)].empty()) out.push_back(catalog_file_name(c.file[static_cast<int>(p)], tag, c.tag_prefix));
+  const std::string old = catalog_file_name(c.asset[static_cast<int>(p)], tag, c.tag_prefix);
+  if (out.empty() || out[0] != old) out.push_back(old);
+  return out;
+}
+
+std::vector<std::string> game_asset_names(Game g, const std::string& tag, Platform p) { return catalog_asset_names(catalog_game(g), tag, p); }
+std::string game_asset_name(Game g, const std::string& tag, Platform p) { return game_asset_names(g, tag, p).front(); }
+
+const Asset* release_asset(const Release& r, const std::vector<std::string>& names) {
+  for (const std::string& want : names)
+    for (const Asset& a : r.assets)
+      if (a.name == want && !a.url.empty()) return &a;
   return nullptr;
 }
+
+const Asset* game_asset(Game g, const Release& r, Platform p) { return release_asset(r, game_asset_names(g, r.tag, p)); }
 
 // compare_versions reads from the first digit, which in "mw1-v" is mw1's own "1".
 int compare_game(const std::string& a, const std::string& b) { return compare_versions(game_version(a), game_version(b)); }

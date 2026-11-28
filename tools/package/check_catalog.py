@@ -25,6 +25,25 @@ def main():
         bad.append(f'the built-in catalog (revision {built_in.get("revision")}) is not the live one (revision '
                    f'{live.get("revision")}): copy {live_path} over {built_in_path} (after publish_catalog.py has '
                    f'written its art sums) and commit it')
+    # Launchers up to 2.2.0 leave out a game whose assets lack {tag} on any system; the release names from 2.3.0
+    # go in "files" (docs/launcher.md, Release file names), each a plain name with {version} or {tag}.
+    for name, cat in (('live', live), ('built-in', built_in)):
+        for g in cat.get('games', []):
+            assets = g.get('assets') or {}
+            for p in ('windows', 'mac', 'linux'):
+                if '{tag}' not in str(assets.get(p, '')):
+                    bad.append(f'{name}: {g.get("key")}: assets {p} has no {{tag}}: launchers up to 2.2.0 would drop '
+                               f'the game; put new names in "files"')
+            files = g.get('files')
+            if files is None:
+                continue
+            for p in ('windows', 'mac', 'linux', 'windows_setup'):
+                n = files.get(p) if isinstance(files, dict) else None
+                if n is None and p == 'windows_setup':
+                    continue
+                if (not isinstance(n, str) or not n or len(n) > 128 or '..' in n or any(c in n for c in '/\\:')
+                        or any(ord(c) < 32 for c in n) or ('{version}' not in n and '{tag}' not in n)):
+                    bad.append(f'{name}: {g.get("key")}: files {p} is not a plain file name with {{version}} or {{tag}}')
     carried = root / 'assets' / 'launcher'
     for g in built_in.get('games', []):
         for field in ART:

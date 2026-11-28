@@ -37,6 +37,12 @@ struct CatalogGame {
   std::string tag_prefix;   // "pm-v": its tags are this and X.Y.Z
   std::string program;      // its program's file name without .exe: "mw3pm"
   std::string asset[3];     // each Platform's file in a release, "{tag}" standing for the tag
+  // "files" (2026-11-28, launcher 2.3.0, kit DESIGN.md Release file names): the release names from then on, each
+  // Platform's and the Windows Setup's, "{version}" standing for X.Y.Z (the tag less its prefix) or "{tag}" for the
+  // tag; asked first, `asset` the fallback. Empty: none. A separate key, as every launcher up to 2.2.0 drops an entry
+  // whose `assets` lacks {tag}.
+  std::string file[3];
+  std::string windows_setup;
   std::string badge;        // its panel's art (assets/launcher/ui)
   std::string heading_badge;  // its own setup's header art; "" the badge
   std::string card;         // a card's art, none yet
@@ -158,8 +164,16 @@ bool game_tag(Game g, const std::string& tag);
 //   Inception Reb.  CHI-Rebuild-<tag>-win64.zip  CHI-Rebuild-<tag>-mac.dmg  CHI-Rebuild-<tag>-x86_64.AppImage
 //   Inception Rem.  CHI-Remake-<tag>-win64.zip   CHI-Remake-<tag>-mac.dmg   CHI-Remake-<tag>-x86_64.AppImage
 // Windows takes the zip, never the Setup: the launcher unpacks into a folder of its own.
+// From 2.3.0 the catalog's `files` come first (Mech3-v1.8.3-win64.zip, Mech3-PM-v1.4.3-mac.dmg), its `assets` second:
+// catalog_asset_names gives both in that order (one when they agree), game_asset_name the first, game_asset the first
+// a release has (release_asset).
+std::vector<std::string> catalog_asset_names(const CatalogGame& c, const std::string& tag, Platform p);
+const Asset* release_asset(const Release& r, const std::vector<std::string>& names);
+std::vector<std::string> game_asset_names(Game g, const std::string& tag, Platform p);
 std::string game_asset_name(Game g, const std::string& tag, Platform p);
 const Asset* game_asset(Game g, const Release& r, Platform p);
+// A catalog file name with "{version}" and "{tag}" filled in for this tag of a game whose tags start with `prefix`.
+std::string catalog_file_name(const std::string& pattern, const std::string& tag, const std::string& prefix);
 
 // The newest release of the game that has this platform's file: not a draft or a prerelease. Null when none.
 const Release* newest_game(Game g, const std::vector<Release>& releases, Platform p);
