@@ -437,6 +437,7 @@ class Launcher {
   Uint64 display_frame() const;
   void layout();
   UiModel model();
+  std::string original_line();  // a card fetching its game files: the stage it is at
   void draw();
   void sync_ui();
   void save_frame(const std::string& path);
@@ -1911,7 +1912,9 @@ bool Launcher::get_original(int i) {
   if (e.original.empty() && e.compact.empty()) return false;
   rekit::Status s;
   std::string why;
-  if (!sdlfe::games::kit_status(game_bin(i), &s, status_args(i), 10, &why)) {
+  if (original_auto_ && kit_known_[i]) {
+    s = kit_status_[i];  // just read (auto_original): nothing asked on this thread, the window never waits
+  } else if (!sdlfe::games::kit_status(game_bin(i), &s, status_args(i), 10, &why)) {
     std::printf("mw3: launcher: original: %s: not fetched: its status did not answer (%s)\n", e.key.c_str(), why.c_str());
     return job_drop(i, e.name + " did not say whether it has its game files: GAME FILES on its page finds them"), false;
   }
@@ -3511,6 +3514,18 @@ Launcher::NotesLayout Launcher::notes_layout() {
   return l;
 }
 
+// The line on a card fetching its game files: the step (its game's search names its own) and how far.
+std::string Launcher::original_line() {
+  own::Progress pr;
+  if (work_) {
+    std::lock_guard<std::mutex> g(work_->m);
+    pr = work_->progress;
+  }
+  std::string w = pr.stage.empty() ? std::string("Getting its game files") : pr.stage;
+  if (pr.fraction > 0) w += " \xc2\xb7 " + std::to_string(static_cast<int>(pr.fraction * 100 + 0.5)) + "%";
+  return w;
+}
+
 // What the screens show now (assets/launcher/ui/launcher.rml places it).
 UiModel Launcher::model() {
   static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "update", "copies", "game"};
@@ -3527,16 +3542,8 @@ UiModel Launcher::model() {
   m.empty = panels_.empty() ? empty_words_ : std::string();
   m.status = status_, m.status_kind = status_good_ ? "good" : "bad";
   if (screen_ == kMain && original_auto_ && work_ && original_panel_ >= 0 && original_panel_ < static_cast<int>(m.panels.size()) &&
-      !m.panels[original_panel_].lines.empty()) {
-    own::Progress pr;
-    {
-      std::lock_guard<std::mutex> g(work_->m);
-      pr = work_->progress;
-    }
-    std::string w = pr.stage.empty() ? std::string("Getting its game files") : pr.stage;
-    if (pr.fraction > 0) w += " \xc2\xb7 " + std::to_string(static_cast<int>(pr.fraction * 100 + 0.5)) + "%";
-    m.panels[original_panel_].lines[0].text = body_.fit(w, 12, kAboutWidth);
-  }
+      !m.panels[original_panel_].lines.empty())
+    m.panels[original_panel_].lines[0].text = body_.fit(original_line(), 12, kAboutWidth);
   if (screen_ == kMain) {  // a blocked card's button under the mouse or focused: what is missing
     const int at = focus_ >= 0 ? focus_ : hot_;
     if (at >= 0 && at < static_cast<int>(buttons_.size()) && !buttons_[at].tip.empty())
@@ -5130,11 +5137,18 @@ LauncherChoice Launcher::run() {
       else install_game(g);
     }
     auto_original();
-    if (const char* name = SDL_getenv("MW3_LAUNCHER_PRESS"); name && !press_done_ && !work_ && screen_ == kMain) {  // checks: a button by its log name, once it can be
+    if (const char* name = SDL_getenv("MW3_LAUNCHER_PRESS"); name && !press_done_ && screen_ == kMain) {  // work too: a card's CANCEL  // checks: a button by its log name, once it can be
+      const char* when = SDL_getenv("MW3_LAUNCHER_PRESS_WHEN");  // checks: and once that file is there
+      std::error_code ec;
       int id = -1;
       for (const Button& b : buttons_)
         if (b.enabled && b.log_name() == name) id = b.id;
-      if (id >= 0) press_done_ = true, std::printf("mw3: launcher: pressed %s\n", name), activate(id);
+      if (id >= 0 && (!when || fs::exists(when, ec))) {
+        press_done_ = true;
+        if (original_auto_ && work_) std::printf("mw3: launcher: pressed %s (its card: %s)\n", name, original_line().c_str());
+        else std::printf("mw3: launcher: pressed %s\n", name);
+        activate(id);
+      }
     }
     if (const char* late = SDL_getenv("MW3_LAUNCHER_NAV_LATE"); late && !games_check_ && !self_check_ && !nav_late_) {  // checks: the steps once the start's checks have answered (a path: and that file is there)
       std::error_code ec;

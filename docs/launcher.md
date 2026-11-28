@@ -2203,10 +2203,23 @@ own setup as before. Checked by
 an installed game and a linked copy fetched without a press, a failed fetch
 tried once, a check run without the switch fetching nothing, a blocked card
 (GET NEED REBUILD, its tooltip) pressed through to the need installed and
-PLAY, and a need without a release named in the question.
+PLAY, a need without a release named in the question, a copy taken from
+another game, the player's own copy found, and a search that says nothing
+stopped by its card's CANCEL.
 `MW3_LAUNCHER_PRESS=<name>` (checks) presses a button by its log name once
-it is enabled on the main screen; each card's button is logged as it
-changes (`card <name>: <label> (<tip>)`).
+it is enabled on the main screen (a card's CANCEL too, while it fetches; the
+press is logged with the card's line), and with
+`MW3_LAUNCHER_PRESS_WHEN=<path>` only once that file is there; each card's
+button is logged as it changes (`card <name>: <label> (<tip>)`).
+
+The fetch runs on the job's own thread, so the window goes on while a game's
+search looks through the disks for up to `search_seconds` (120 by default):
+the card reads "Looking for your copy of the game" (or the step the search
+names) beside CANCEL. The job polls every 20 ms, so CANCEL tells a search
+that says nothing to stop ("cancel" on its input, killed 30 s later if it
+does not), and nothing after the search is asked. The fetch started without
+a press takes the game's status from the start's check instead of asking
+again on the window's thread.
 
 ### Offline (2026-11-27)
 

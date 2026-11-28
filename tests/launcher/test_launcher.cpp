@@ -2111,6 +2111,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
     bool install;          // the second run is btech's first DOWNLOAD instead (MW3_LAUNCHER_GAME_INSTALL)
     bool shared = false;   // btech's --setup --shared copies another game's install of the same files
     bool own_copy = false; // btech's --setup --search finds the player's own copy
+    bool search_hangs = false;  // btech's search says nothing until it is told to stop (its card's CANCEL)
   };
   const Case cases[] = {
       {"installed", true, false, good_sum.c_str(), true, false, true, "", false},
@@ -2121,6 +2122,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
       {"need_failed", false, false, "", false, true, false, "", true},
       {"shared", true, false, good_sum.c_str(), true, false, true, "", false, true},
       {"own_copy", true, false, good_sum.c_str(), true, false, true, "", false, false, true},
+      {"search_cancel", true, false, good_sum.c_str(), true, false, true, "BTECH CANCEL", false, false, false, true},
   };
   for (const Case& c : cases) {
     const std::string dir = base + "/" + c.name;
@@ -2139,7 +2141,8 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
                                     ? "'--setup --shared') : > \"$R/btech-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/btech\", "
                                       "\"summary\": \"Copied from your other game.\"}';;\n"
                                     : "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n") +
-                             (c.own_copy && k == "btech" ? "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"'\"$R\"'/mycopy\"}';;\n"
+                             (c.search_hangs && k == "btech" ? "'--setup --search') : > \"$R/searching\"; read -r l; echo \"$l\" > \"$R/told\"; exit 0;;\n" :
+                              c.own_copy && k == "btech" ? "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"'\"$R\"'/mycopy\"}';;\n"
                                                          : "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n") +
                              "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy.\", \"into\": \"'\"$R\"'/" + k + "\"}';;\n"
                              "'--setup --install') : > \"$R/" + k + "-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/" + k +
@@ -2212,7 +2215,10 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
     catalog(true);
     std::vector<std::pair<std::string, std::string>> more;
     if (c.automatic) more.push_back({"MW3_LAUNCHER_AUTO_ORIGINAL", "1"});
-    if (*c.press) more.push_back({"MW3_LAUNCHER_PRESS", c.press}), more.push_back({"MW3_LAUNCHER_NEEDS_GO", "1"});
+    if (*c.press) more.push_back({"MW3_LAUNCHER_PRESS", c.press});
+    const std::string searching = dir + "/searching";
+    if (c.search_hangs) more.push_back({"MW3_LAUNCHER_PRESS_WHEN", searching.c_str()});  // its CANCEL once the search is running
+    if (*c.press && c.needs) more.push_back({"MW3_LAUNCHER_NEEDS_GO", "1"});
     if (c.install) more.push_back({"MW3_LAUNCHER_GAME_INSTALL", "btech"}), more.push_back({"MW3_LAUNCHER_NEEDS_GO", "1"});
     const std::string log = run("launcher.log", more);
     std::printf("blocked, %s:\n", c.name);
@@ -2241,6 +2247,12 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
       EXPECT(fetched == 1 && has(log, "original: copied from another game's install at ") && fs::exists(dir + "/btech-in", ec));
       const std::string asked = read(dir + "/asked");
       EXPECT(has(asked, "btech --setup --shared") && !has(asked, "btech --setup --look") && !fs::exists(dir + "/tmp/MW3-Rebuild-originals", ec));
+    } else if (name == "search_cancel") {  // a silent search: the window goes on (its CANCEL pressed from the run loop) and stops it
+      EXPECT(fetched == 1 && has(log, "pressed BTECH CANCEL (its card: Looking for your copy of the game)") && has(log, "original: btech: not set up: canceled"));
+      EXPECT(!fs::exists(dir + "/btech-in", ec) && !fs::exists(dir + "/tmp/MW3-Rebuild-originals", ec));
+      EXPECT(has(log, "card BTECH: GET GAME FILES (Missing: its game files)"));  // after the cancel, not tried again
+      EXPECT(read(dir + "/told") == "cancel\n");  // told by the window, not left to run out its time
+      EXPECT(!has(log, "original: no copy of yours found") && !has(read(dir + "/asked"), "--setup --look"));  // nothing after the cancel
     } else if (name == "own_copy") {  // the player's copy found by the game's own search: set up from it, nothing downloaded
       EXPECT(fetched == 1 && has(log, "original: your own copy at ") && has(log, "/mycopy set up: nothing downloaded"));
       const std::string asked = read(dir + "/asked");
