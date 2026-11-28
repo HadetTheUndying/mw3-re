@@ -102,6 +102,17 @@ struct Installed {
   std::string words, restart;
 };
 Installed install_update(const std::string& download);
+// A portable copy (2026-11-28, launcher item 4): the launcher unpacked from its zip, no uninstaller (unins*.exe)
+// beside it, so no Setup of its own. It updates from the release's zip, in place (install_update of a .zip).
+// MW3_UPDATE_PORTABLE=<folder> (checks, any system): that folder taken as such a copy.
+bool portable_copy();
+// The release's file this copy updates from: a portable copy's zip, else the platform's (platform_asset).
+const upgrades::update::Asset* self_asset(const upgrades::update::Release& r);
+// A portable copy's files replaced from a checked zip: each one there moved aside (*.update-old: Windows lets a running
+// program be renamed, never deleted), the new one moved in, everything undone on any failure. The launcher is started
+// again from the same place; what the old files left is removed at the next start (clear_update_leftovers).
+Installed install_portable(const std::string& zip, const std::string& dir);
+void clear_update_leftovers();
 // The new launcher started on its own (no stdio of ours); false when it could not be.
 bool start_detached(const std::string& program);
 // A program run to its end, its arguments as an array: its exit code (-1 not

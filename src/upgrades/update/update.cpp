@@ -173,6 +173,14 @@ const Asset* platform_asset(const Release& r, Platform p) {
   return nullptr;
 }
 
+const Asset* portable_zip(const Release& r) {
+  for (const Asset& a : r.assets) {
+    const std::string& n = a.name;
+    if (n.rfind("MW3-Rebuild-", 0) == 0 && n.size() > 10 && n.compare(n.size() - 10, 10, "-win64.zip") == 0 && !a.url.empty()) return &a;
+  }
+  return nullptr;
+}
+
 const char* platform_package_words(Platform p) {
   return p == Platform::kWindows ? "the Windows Setup" : p == Platform::kMac ? "the Mac app (.dmg)" : "the Linux AppImage";
 }

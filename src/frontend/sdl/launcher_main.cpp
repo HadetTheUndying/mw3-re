@@ -22,6 +22,7 @@
 #include "frontend/sdl/launcher_own.h"
 #include "frontend/sdl/run_log.h"
 #include "frontend/sdl/sdl_child.h"
+#include "frontend/sdl/sdl_update.h"  // clear_update_leftovers
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -154,6 +155,7 @@ int main(int argc, char** argv) {
   if (!hidden_log && !sdlfe::log_to_file(o.write_dir, "mw3launcher") && !o.write_dir.empty())
     run_log.open(o.write_dir, "mw3launcher");
   sdlfe::own::repair_old_names(o.write_dir);
+  sdlfe::clear_update_leftovers();  // a portable copy's files its last update replaced (sdl_update.h)
   std::printf("mw3launcher (MechWarrior 3 rebuild) %s, write dir %s\n", MW3_VERSION, o.write_dir.c_str());
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install("mw3launcher", o.write_dir + "/mw3launcher.log", true);
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).

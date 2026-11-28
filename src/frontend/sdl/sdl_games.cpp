@@ -291,6 +291,16 @@ void make_runnable(const std::string& program) {
 
 }  // namespace
 
+bool unzip_staged(const std::string& zip, const std::string& into, std::string* error) {
+  if (!clear_ours(into, kStagingMark, error)) return false;
+  return unpack(zip, into, nullptr, error);
+}
+
+bool clear_staged(const std::string& dir) {
+  std::string error;
+  return clear_ours(dir, kStagingMark, &error);
+}
+
 #if defined(__APPLE__)
 void detach_soon(const std::string& mount) {
   static const char* const kScript =

@@ -1,11 +1,25 @@
 ; The launcher's Windows installer for players: Inno Setup (jrsoftware.org, free), built by
 ; tools\windows\package.cmd from the package folder it has just made:
 ;   iscc /DAppVersion=<git describe> /DDist=<the package folder> /O<out dir> tools\windows\installer.iss
-; It installs to Program Files\MechWarrior 3 Rebuild with a Start-menu
-; shortcut (a desktop one ticked by default) and an uninstaller. The game
-; writes nothing there: the player's settings, saves, imported movies, music
-; and a disc install live in %APPDATA%\BattleTech\MechWarrior 3, which the
-; uninstaller leaves alone. No file of the original game is in the installer.
+; It installs to Program Files\BattleTech (or the user's own Programs\BattleTech for "only for me") with a
+; Start-menu shortcut (a desktop one ticked by default) and an uninstaller. The launcher writes nothing there: the
+; player's settings, saves and logs live in %APPDATA%\BattleTech, the games it downloads in
+; %LOCALAPPDATA%\BattleTech\games (or where the player put them); the uninstaller leaves both alone. No file of the
+; original game is in the installer.
+;
+; 2026-11-28 (docs/launcher.md, The launcher's Setup): its own AppId. Until then it shared {920C98A6-...} with
+; MechWarrior 3 alone's Setup (mech3-re), and either one installed over the other. That old registration is read
+; once, by the shape of its folder (MechWarrior 3 alone's Setup takes the other shape, never both):
+;   - the launcher's (mw3launcher.exe, and no mw3.exe or else mw3pm.exe too: 1.2.4 and before carried the games):
+;     taken over. Its folder under the old default name moves to BattleTech (the new files first, then the old
+;     uninstaller); a folder the player chose is updated in place.
+;   - MechWarrior 3 alone's (mw3.exe and no mw3pm.exe; 1.8.x carried the launcher and started it): left to that
+;     game's own Setup. Only its bundled mw3launcher.exe goes, and its "MechWarrior 3" shortcuts are pointed at
+;     its mw3.exe, so the game starts itself and its own update moves it.
+;   - anything else: left alone, logged.
+; This launcher's own registration in the other install mode (all users / only for me) is taken over the same way, so
+; a player has one launcher. Every step is logged (SetupLogging: %TEMP%\Setup Log <date>.txt). For checks: /DLauncherAppId=<guid> and
+; /DSharedAppId=<guid> (no braces) stand in for the real ones; /DFailForTest makes the install fail after its files.
 
 #ifndef AppVersion
   #define AppVersion "dev"
@@ -14,27 +28,37 @@
   #error Give /DDist=<the package folder> (package.cmd does).
 #endif
 #ifndef Stem
-  ; MW3-Rebuild, the name the launcher's updater takes
+  ; MW3-Rebuild, the name the launcher's updater takes (every earlier launcher looks for MW3-Rebuild-Setup-*.exe)
   #define Stem "MW3-Rebuild"
+#endif
+#ifndef LauncherAppId
+  #define LauncherAppId "5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3"
+#endif
+#ifndef SharedAppId
+  ; Retired 2026-11-28: the launcher's and MechWarrior 3 alone's, before each had its own.
+  #define SharedAppId "920C98A6-550D-41A3-839E-540B93B8F40D"
 #endif
 
 ; The shortcut's name: BattleTech (2026-11-20), its comment naming the games for the Start menu's search.
 #define Shortcut "BattleTech"
 #define ShortcutComment "MechWarrior 3, Pirate's Moon and MechWarrior 1, rebuilt"
+; The same in [Code]'s Pascal strings (the apostrophe doubled).
+#define ShortcutCommentPas StringChange(ShortcutComment, "'", "''")
 
 [Setup]
-; The same AppId every version: a new installer upgrades the old install in place.
-AppId={{920C98A6-550D-41A3-839E-540B93B8F40D}
-AppName=MechWarrior 3 Rebuild
+; The same AppId every version from 2026-11-28: a new installer upgrades this install in place.
+AppId={{{#LauncherAppId}}
+AppName=BattleTech launcher
 AppVersion={#AppVersion}
-AppVerName=MechWarrior 3 Rebuild {#AppVersion}
-AppPublisher=MechWarrior 3 Rebuild (a fan project)
-AppComments=A rebuild of MechWarrior 3's program; it needs your own copy of the game.
-DefaultDirName={autopf}\MechWarrior 3 Rebuild
+AppVerName=BattleTech launcher {#AppVersion}
+AppPublisher=BattleTech rebuilds (a fan project)
+AppComments=The launcher for the rebuilt MechWarrior 3, Pirate's Moon and MechWarrior 1; each needs your own copy of the game.
+; BattleTech, or where an earlier launcher was put by the player (DefaultDir); an upgrade of this AppId goes where it is.
+DefaultDirName={code:DefaultDir}
 ; The folder page every time, an upgrade's too (the default hides it there),
 ; offering the folder already installed to.
 DisableDirPage=no
-DefaultGroupName=MechWarrior 3 Rebuild
+DefaultGroupName=BattleTech
 DisableProgramGroupPage=yes
 ; Program Files needs administrator rights; a player without them can pick
 ; "only for me" (the user's own Programs folder) in the first dialog.
@@ -44,11 +68,12 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=mw3.ico
 UninstallDisplayIcon={app}\mw3launcher.exe
-UninstallDisplayName=MechWarrior 3 Rebuild
+UninstallDisplayName=BattleTech launcher
 OutputBaseFilename={#Stem}-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupLogging=yes
 #if FileExists(AddBackslash(Dist) + "LICENSE.txt")
 LicenseFile={#Dist}\LICENSE.txt
 #endif
@@ -58,11 +83,16 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#Dist}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef FailForTest
+Source: "{#Dist}\README.txt"; DestDir: "{app}"; DestName: "fail-for-test.txt"; BeforeInstall: FailForTest
+#endif
 
 [InstallDelete]
-; An earlier version's shortcuts, named MechWarrior 3 before the combined package became BattleTech.
-Type: files; Name: "{autoprograms}\MechWarrior 3.lnk"
-Type: files; Name: "{autodesktop}\MechWarrior 3.lnk"
+; An earlier version's shortcuts: named MechWarrior 3 before the combined package became BattleTech, and the read-me's
+; under the old name.
+Type: files; Name: "{autoprograms}\MechWarrior 3.lnk"; Check: not AloneShortcutsKept
+Type: files; Name: "{autodesktop}\MechWarrior 3.lnk"; Check: not AloneShortcutsKept
+Type: files; Name: "{autoprograms}\MechWarrior 3 Rebuild - Read me.lnk"; Check: not AloneShortcutsKept
 ; The launcher alone over an earlier package that carried the games (1.2.4 and before, or MW3 alone): their
 ; programs go, so the launcher does not start an old copy beside it; it downloads each game into its own folder
 ; (docs/launcher.md, Games on demand). Settings, pilots, saves, mods and the copied game files are in %APPDATA% and
@@ -85,15 +115,287 @@ Type: files; Name: "{app}\sw*.dll"
 [Icons]
 ; The launcher is the shortcut (each game is its own download, docs/launcher.md, Games on demand).
 Name: "{autoprograms}\{#Shortcut}"; Filename: "{app}\mw3launcher.exe"; WorkingDir: "{app}"; Comment: "{#ShortcutComment}"
-Name: "{autoprograms}\MechWarrior 3 Rebuild - Read me"; Filename: "{app}\README.txt"
+Name: "{autoprograms}\BattleTech - Read me"; Filename: "{app}\README.txt"
 Name: "{autodesktop}\{#Shortcut}"; Filename: "{app}\mw3launcher.exe"; WorkingDir: "{app}"; Comment: "{#ShortcutComment}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\mw3launcher.exe"; Description: "{cm:LaunchProgram,{#Shortcut}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Only what the installer put in {app}; %APPDATA%\BattleTech\MechWarrior 3 stays.
+; Only what the installer put in {app}; %APPDATA%\BattleTech and the games stay.
 Type: dirifempty; Name: "{app}"
 
 [Messages]
-UninstalledAll=%1 was removed from your computer.%n%nYour settings, pilots and saved games, and any MechWarrior 3 installed from your disc, are kept in %APPDATA%\BattleTech\MechWarrior 3. Delete that folder to remove them too.
+UninstalledAll=%1 was removed from your computer.%n%nYour settings, pilots and saved games are kept in %APPDATA%\BattleTech, and the games the launcher downloaded in %LOCALAPPDATA%\BattleTech\games. Delete those folders to remove them too.
+
+[Code]
+const
+  OldKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#SharedAppId}}_is1';
+  OwnKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#LauncherAppId}}_is1';
+  OldDefaultName = 'MechWarrior 3 Rebuild';
+  OldWait = 120;  { half-seconds for the old uninstaller to finish }
+
+var
+  OldFound: Boolean;    { an old registration was read }
+  OldRoot: Integer;     { its hive }
+  OldDir, OldUninstaller, OldTasks: String;
+  OldShape: String;     { 'launcher', 'alone', 'other' }
+  Notes: String;        { said on the last page }
+
+procedure Say(const S: String);
+begin
+  Log('BattleTech launcher Setup: ' + S);
+end;
+
+procedure Note(const S: String);
+begin
+  Say(S);
+  if Notes <> '' then Notes := Notes + #13#10#13#10;
+  Notes := Notes + S;
+end;
+
+function HiveName(Root: Integer): String;
+begin
+  if (Root = HKCU) then Result := 'HKCU' else Result := 'HKLM';
+end;
+
+{ The old registration, wherever it is: the machine's (64- then 32-bit view), then the user's. }
+function ReadOld(Root: Integer): Boolean;
+begin
+  Result := RegQueryStringValue(Root, OldKey, 'Inno Setup: App Path', OldDir);
+  if not Result then exit;
+  OldRoot := Root;
+  if not RegQueryStringValue(Root, OldKey, 'UninstallString', OldUninstaller) then OldUninstaller := '';
+  OldUninstaller := RemoveQuotes(OldUninstaller);
+  if not RegQueryStringValue(Root, OldKey, 'Inno Setup: Selected Tasks', OldTasks) then OldTasks := '';
+end;
+
+function ShapeOf(const Dir: String): String;
+var
+  Launcher, Mw3, Pm: Boolean;
+begin
+  Launcher := FileExists(AddBackslash(Dir) + 'mw3launcher.exe');
+  Mw3 := FileExists(AddBackslash(Dir) + 'mw3.exe');
+  Pm := FileExists(AddBackslash(Dir) + 'mw3pm.exe');
+  if Launcher and ((not Mw3) or Pm) then Result := 'launcher'
+  else if Mw3 and (not Pm) then Result := 'alone'
+  else Result := 'other';
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  { One at a time: the first found is the one (x64 only, ArchitecturesAllowed). }
+  OldFound := ReadOld(HKLM64);
+  if not OldFound then OldFound := ReadOld(HKLM32);
+  if not OldFound then OldFound := ReadOld(HKCU);
+  if not OldFound then begin
+    Say('no earlier registration {' + '{#SharedAppId}}');
+    exit;
+  end;
+  OldDir := RemoveBackslash(OldDir);
+  if DirExists(OldDir) then OldShape := ShapeOf(OldDir) else OldShape := 'other';
+  Say('the earlier registration {' + '{#SharedAppId}} (' + HiveName(OldRoot) + '): ' + OldDir + ', shaped ' + OldShape);
+  if OldShape = 'other' then Say('it is neither the launcher''s nor MechWarrior 3 alone''s: left alone');
+end;
+
+{ BattleTech in the install mode's Program Files; an earlier launcher's own folder when the player chose it. }
+function DefaultDir(Param: String): String;
+begin
+  Result := ExpandConstant('{autopf}\BattleTech');
+  if OldFound and (OldShape = 'launcher') and (CompareText(ExtractFileName(OldDir), OldDefaultName) <> 0) then begin
+    Result := OldDir;
+    Say('the earlier launcher''s folder was the player''s choice: updated in place, ' + OldDir);
+  end;
+end;
+
+{ MechWarrior 3 alone's shortcuts are its own Setup's to remove: kept here (InstallDelete), only repointed. }
+function AloneShortcutsKept(): Boolean;
+begin
+  Result := OldFound and (OldShape = 'alone');
+end;
+
+procedure InitializeWizard();
+begin
+  { The desktop shortcut as the earlier launcher had it. }
+  if OldFound and (OldShape = 'launcher') and (Pos('desktopicon', OldTasks) = 0) then WizardSelectTasks('!desktopicon');
+end;
+
+{ Not into MechWarrior 3 alone's folder or one of another shape: this install would remove their programs
+  (InstallDelete). }
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  if (CurPageID <> wpSelectDir) or not OldFound or (OldShape = 'launcher') then exit;
+  Dir := RemoveBackslash(WizardDirValue());
+  if CompareText(Dir, OldDir) = 0 then begin
+    MsgBox(OldDir + ' holds another install (MechWarrior 3 or something else). Pick another folder; BattleTech is the usual one.', mbError, MB_OK);
+    Result := False;
+  end;
+end;
+
+procedure FailForTest();
+begin
+  RaiseException('FailForTest: the install fails after its files, as a check asked');
+end;
+
+{ The old registration's hive writable by this install: the machine's needs administrator rights. }
+function MayChange(): Boolean;
+begin
+  Result := IsAdminInstallMode or (OldRoot = HKCU);
+end;
+
+{ A shortcut pointed elsewhere only when it goes exactly to From. }
+procedure Repoint(const Lnk, From, To_: String);
+var
+  Shell, S: Variant;
+begin
+  if not FileExists(Lnk) then exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    S := Shell.CreateShortcut(Lnk);
+    if CompareText(S.TargetPath, From) <> 0 then begin
+      Say('shortcut ' + Lnk + ' goes to ' + S.TargetPath + ': left alone');
+      exit;
+    end;
+    S.TargetPath := To_;
+    S.WorkingDirectory := ExtractFileDir(To_);
+    S.Save;
+    Say('shortcut ' + Lnk + ' now goes to ' + To_);
+  except
+    Say('shortcut ' + Lnk + ' could not be changed: ' + GetExceptionMessage);
+  end;
+end;
+
+{ The player's taskbar pins to From, pointed at To_. }
+procedure RepointPins(const From, To_: String);
+var
+  Dir: String;
+  F: TFindRec;
+begin
+  Dir := ExpandConstant('{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar');
+  if FindFirst(Dir + '\*.lnk', F) then begin
+    try
+      repeat
+        Repoint(Dir + '\' + F.Name, From, To_);
+      until not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+end;
+
+{ A launcher registration taken over: in place (its registration and uninstaller only; the files are this install's
+  now), or moved (its own uninstaller run once this install is in, then this install's shortcuts made again: that
+  uninstaller removes the shortcuts of the same names). What names it in the log and on the last page. }
+procedure TakeOver(Root: Integer; const Key, Dir, Uninstaller, What: String);
+var
+  App, Exe, Old: String;
+  Code, I: Integer;
+begin
+  App := RemoveBackslash(ExpandConstant('{app}'));
+  Exe := App + '\mw3launcher.exe';
+  Old := Dir + '\mw3launcher.exe';
+  if not (IsAdminInstallMode or (Root = HKCU)) then begin
+    Note('The ' + What + ' installed for all users is still in ' + Dir + '. Remove it in Settings > Apps (it needs administrator rights).');
+    exit;
+  end;
+  if CompareText(Dir, App) = 0 then begin
+    { Its uninstaller's files, unless they are this install's own (the same AppId keeps unins000; another gets unins001). }
+    if (Uninstaller <> '') and (CompareText(ExtractFileDir(Uninstaller), Dir) = 0) and
+       (CompareText(Uninstaller, ExpandConstant('{uninstallexe}')) <> 0) then begin
+      DeleteFile(Uninstaller);
+      DeleteFile(ChangeFileExt(Uninstaller, '.dat'));
+      DeleteFile(ChangeFileExt(Uninstaller, '.msg'));
+    end;
+    if RegDeleteKeyIncludingSubkeys(Root, Key) then Say('the ' + What + '''s registration removed (the same folder)')
+    else Say('the ' + What + '''s registration could not be removed');
+    exit;
+  end;
+  if (Uninstaller = '') or not FileExists(Uninstaller) then begin
+    Note('The ' + What + ' in ' + Dir + ' has no uninstaller; it was left there.');
+    exit;
+  end;
+  Say('running the ' + What + '''s uninstaller: ' + Uninstaller);
+  if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
+    Note('The ' + What + ' in ' + Dir + ' could not be removed (' + SysErrorMessage(Code) + '); remove it in Settings > Apps.');
+    exit;
+  end;
+  { Inno's uninstaller goes on from a copy of itself in %TEMP%: waited for until its registration is gone. }
+  I := 0;
+  while RegKeyExists(Root, Key) and (I < OldWait) do begin
+    Sleep(500);
+    I := I + 1;
+  end;
+  if RegKeyExists(Root, Key) then Note('The ' + What + '''s uninstaller did not finish; ' + Dir + ' may still hold it.')
+  else Say('the ' + What + ' removed from ' + Dir);
+  if DirExists(Dir) then Say(Dir + ' still holds files that were not the launcher''s: left there');
+  { This install's shortcuts, made again where that uninstaller took the same names away. }
+  if not FileExists(ExpandConstant('{autoprograms}\{#Shortcut}.lnk')) then
+    CreateShellLink(ExpandConstant('{autoprograms}\{#Shortcut}.lnk'), '{#ShortcutCommentPas}', Exe, '', App, '', 0, SW_SHOWNORMAL);
+  if WizardIsTaskSelected('desktopicon') and not FileExists(ExpandConstant('{autodesktop}\{#Shortcut}.lnk')) then
+    CreateShellLink(ExpandConstant('{autodesktop}\{#Shortcut}.lnk'), '{#ShortcutCommentPas}', Exe, '', App, '', 0, SW_SHOWNORMAL);
+  RepointPins(Old, Exe);
+end;
+
+{ This launcher installed in the other mode (all users / only for me): taken over, one launcher left. }
+procedure TakeOverOtherMode();
+var
+  Root: Integer;
+  Dir, Uninstaller: String;
+begin
+  if IsAdminInstallMode then Root := HKCU else Root := HKLM64;
+  if not RegQueryStringValue(Root, OwnKey, 'Inno Setup: App Path', Dir) then begin
+    if IsAdminInstallMode or not RegQueryStringValue(HKLM32, OwnKey, 'Inno Setup: App Path', Dir) then exit;
+    Root := HKLM32;
+  end;
+  Dir := RemoveBackslash(Dir);
+  if not RegQueryStringValue(Root, OwnKey, 'UninstallString', Uninstaller) then Uninstaller := '';
+  Uninstaller := RemoveQuotes(Uninstaller);
+  Say('this launcher is also installed in the other mode (' + HiveName(Root) + '): ' + Dir);
+  TakeOver(Root, OwnKey, Dir, Uninstaller, 'BattleTech launcher (' + HiveName(Root) + ')');
+end;
+
+{ MechWarrior 3 alone's folder: only the launcher it carried goes, its shortcuts to the game itself. }
+procedure HandOverAlone();
+var
+  Launcher, Game, Programs, Desktop: String;
+begin
+  Launcher := OldDir + '\mw3launcher.exe';
+  Game := OldDir + '\mw3.exe';
+  if not MayChange() then begin
+    Say('MechWarrior 3 alone is installed for all users in ' + OldDir + ': its launcher left (no administrator rights here)');
+    exit;
+  end;
+  if FileExists(Launcher) then begin
+    if DeleteFile(Launcher) then Say('MechWarrior 3 alone''s own launcher removed: ' + Launcher)
+    else Say('MechWarrior 3 alone''s own launcher could not be removed: ' + Launcher);
+  end;
+  if OldRoot = HKCU then begin
+    Programs := ExpandConstant('{userprograms}');
+    Desktop := ExpandConstant('{userdesktop}');
+  end else begin
+    Programs := ExpandConstant('{commonprograms}');
+    Desktop := ExpandConstant('{commondesktop}');
+  end;
+  Repoint(Programs + '\MechWarrior 3.lnk', Launcher, Game);
+  Repoint(Desktop + '\MechWarrior 3.lnk', Launcher, Game);
+  RepointPins(Launcher, Game);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then exit;
+  TakeOverOtherMode();
+  if not OldFound then exit;
+  if OldShape = 'launcher' then TakeOver(OldRoot, OldKey, OldDir, OldUninstaller, 'earlier BattleTech launcher')
+  else if OldShape = 'alone' then HandOverAlone();
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (Notes <> '') then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + Notes;
+end;

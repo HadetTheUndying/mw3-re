@@ -4313,7 +4313,7 @@ void Launcher::activate(int id) {
       std::error_code ec;
       const std::string dir = (fs::temp_directory_path(ec) / "MW3-Rebuild-update").string();  // ours alone, never a settings folder
       if (!job_ || !job_->has("launcher")) {
-        const upgrades::update::Asset* a = upgrades::update::platform_asset(release, upgrades::update::this_platform());
+        const upgrades::update::Asset* a = sdlfe::self_asset(release);
         start_job("The BattleTech launcher", {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
       }
       work_->job_key = "launcher";
@@ -4356,7 +4356,7 @@ void Launcher::activate(int id) {
       {  // one bar for them all: each game's update, the launcher's last
         std::vector<job::Part> parts;
         for (int i : update_queue_) parts.push_back(game_part(i, upgrades::update::game_info(upgrades::update::game_at(i)).name));
-        const upgrades::update::Asset* a = upgrades::update::platform_asset(self_update_->release, upgrades::update::this_platform());
+        const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
         parts.push_back({"launcher", "the launcher", a ? static_cast<uint64_t>(a->size) : 0});
         start_job("Updates", std::move(parts));
       }

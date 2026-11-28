@@ -45,6 +45,11 @@ std::string program_version(const std::string& bin);
 u::GameCheck check(u::Game g, const std::string& installed_tag);
 
 using Progress = std::function<bool(double, const std::string&)>;  // the fraction, the words; false cancels
+// A zip unpacked into `into`, its shared top folder left out, `into` made and marked as being filled (an earlier one
+// of ours cleared first; anything else there refused): the launcher's own portable update (sdl_update.cpp).
+bool unzip_staged(const std::string& zip, const std::string& into, std::string* error);
+// That folder removed, only when it carries the mark (true when it is gone).
+bool clear_staged(const std::string& dir);
 // The launcher's one bar (2026-11-27, launcher_job.h): a download's bytes as they come, the end of its bytes (its check
 // and the rest follow, said through Progress), and the start of the game's own setup. Any may be empty.
 struct Meter {

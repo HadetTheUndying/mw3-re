@@ -21,6 +21,7 @@ Install kinds: Windows Setup (current user), Windows Setup (all users), Windows 
 8. From inside the game, for each install kind: the new version is in place, one copy, the restart starts the new version, no loop. A Linux folder copy keeps its execute bit.
 9. From the launcher, for a copy the launcher installed and for a linked copy.
 10. From an older install (the shapes players have today): moved over correctly, with one registration and working shortcuts.
+    The launcher's Setup and MechWarrior 3 alone's split the old shared AppId by the folder's shape (2026-11-28): launcher.md, The launcher's Setup.
 
 ## D. Original game files
 11. Through the game: the kit's setup downloads (archive.org or compact source), or the player picks their own copy, from CHANGE.

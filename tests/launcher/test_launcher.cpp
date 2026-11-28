@@ -2682,6 +2682,94 @@ TEST(sdl_update_reads_a_programs_whole_output) {
   if (!check::failures) fs::remove_all(dir, ec);
 }
 
+// A portable copy's own update (2026-11-28, launcher item 4): the release's zip, its BattleTech folder's files moved in
+// over the copy's, a file of the player's kept. A replacement that cannot be put in place undoes it all; what an update
+// left is cleared at the next start; the zip is the file asked for only by a portable copy.
+TEST(sdl_update_replaces_a_portable_copy_in_place) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::path(MW3_TEST_TMP) / "update_portable";
+  fs::remove_all(dir, ec);
+#if defined(_WIN32)
+  const std::string exe = "mw3launcher.exe";
+#else
+  const std::string exe = "mw3launcher";
+#endif
+  auto read = [](const fs::path& f) {
+    std::ifstream in(f, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  auto copy_at = [&](const std::string& name) {
+    const fs::path c = dir / name;
+    fs::create_directories(c / "assets" / "launcher", ec);
+    for (const char* f : {"SDL3.dll", "README.txt", "assets/launcher/font.ttf"}) std::ofstream(c / f) << "old " << f;
+    std::ofstream(c / exe) << "old launcher";
+    std::ofstream(c / "my notes.txt") << "the player's";
+    return c;
+  };
+  auto write_zip = [](const std::string& to, const std::vector<std::pair<std::string, std::string>>& entries) {
+    archive* a = archive_write_new();
+    archive_write_set_format_zip(a);
+    archive_write_open_filename(a, to.c_str());
+    for (const auto& [path, bytes] : entries) {
+      archive_entry* e = archive_entry_new();
+      archive_entry_set_pathname(e, path.c_str());
+      archive_entry_set_size(e, static_cast<la_int64_t>(bytes.size()));
+      archive_entry_set_filetype(e, AE_IFREG);
+      archive_entry_set_perm(e, 0755);
+      archive_write_header(a, e);
+      archive_write_data(a, bytes.data(), bytes.size());
+      archive_entry_free(e);
+    }
+    archive_write_close(a);
+    archive_write_free(a);
+  };
+  const std::string zip = (dir / "MW3-Rebuild-9.0.0-win64.zip").string();
+  fs::create_directories(dir, ec);
+  write_zip(zip, {{"BattleTech/" + exe, "new launcher"}, {"BattleTech/SDL3.dll", "new SDL3.dll"},
+                  {"BattleTech/assets/launcher/font.ttf", "new font"}, {"BattleTech/assets/launcher/new.png", "new png"}});
+  // Replaced: every file of the zip in place, the player's kept, nothing aside left (nothing here is running).
+  const fs::path good = copy_at("good");
+  const sdlfe::Installed in = sdlfe::install_portable(zip, good.string());
+  std::printf("portable: %s (%s)\n", in.words.c_str(), in.restart.c_str());
+  EXPECT(in.ok && in.restart == (good / exe).string() && read(good / exe) == "new launcher" && read(good / "SDL3.dll") == "new SDL3.dll");
+  EXPECT(read(good / "assets/launcher/font.ttf") == "new font" && read(good / "assets/launcher/new.png") == "new png");
+  EXPECT(read(good / "README.txt") == "old README.txt" && read(good / "my notes.txt") == "the player's");
+  EXPECT(!fs::exists(good / ".launcher-update", ec) && !fs::exists(good / (exe + ".update-old"), ec));
+  // One file that cannot be put in place (a file where the zip has a folder): all undone, the copy as it was.
+  const fs::path bad = copy_at("bad");
+  fs::remove_all(bad / "assets", ec);
+  std::ofstream(bad / "assets") << "a file in the way";
+  const sdlfe::Installed no = sdlfe::install_portable(zip, bad.string());
+  std::printf("portable, blocked: %s\n", no.words.c_str());
+  EXPECT(!no.ok && no.restart.empty() && no.words.find("this copy is as it was") != std::string::npos);
+  EXPECT(read(bad / exe) == "old launcher" && read(bad / "SDL3.dll") == "old SDL3.dll" && read(bad / "assets") == "a file in the way");
+  EXPECT(!fs::exists(bad / ".launcher-update", ec) && !fs::exists(bad / (exe + ".update-old"), ec) && !fs::exists(bad / "SDL3.dll.update-old", ec));
+  // A zip without the launcher in it: refused before anything moves.
+  const std::string other = (dir / "other.zip").string();
+  write_zip(other, {{"Game/game.exe", "x"}});
+  EXPECT(!sdlfe::install_portable(other, good.string()).ok && read(good / exe) == "new launcher");
+  // The next start: an update's leftovers removed, only in a portable copy.
+  std::ofstream(good / (exe + ".update-old")) << "held";
+  std::ofstream(good / "assets/launcher/x.png.update-old") << "held";
+  setenv("MW3_UPDATE_PORTABLE", good.string().c_str(), 1);
+  sdlfe::clear_update_leftovers();
+  EXPECT(!fs::exists(good / (exe + ".update-old"), ec) && !fs::exists(good / "assets/launcher/x.png.update-old", ec) && read(good / "my notes.txt") == "the player's");
+  // The file asked for: the zip for a portable copy, the platform's own otherwise.
+  upgrades::update::Release r;
+  r.tag = "v9.0.0";
+  for (const char* n : {"MW3-Rebuild-Setup-9.0.0.exe", "MW3-Rebuild-9.0.0-win64.zip", "MW3-Rebuild-9.0.0-mac.dmg", "MW3-Rebuild-9.0.0-x86_64.AppImage", "MW3-alone-v1.8.3-win64.zip"}) {
+    upgrades::update::Asset a;
+    a.name = n, a.url = std::string("file:///") + n;
+    r.assets.push_back(a);
+  }
+  const upgrades::update::Asset* portable = sdlfe::self_asset(r);
+  unsetenv("MW3_UPDATE_PORTABLE");
+  const upgrades::update::Asset* usual = sdlfe::self_asset(r);
+  EXPECT(portable && portable->name == "MW3-Rebuild-9.0.0-win64.zip" && usual && usual->name != portable->name);
+  if (!check::failures) fs::remove_all(dir, ec);
+}
+
 TEST(sdl_update_fetch_by_curl) {
   namespace fs = std::filesystem;
   std::error_code ec;

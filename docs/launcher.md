@@ -1761,6 +1761,49 @@ program files are replaced.
    folder beside the app the same way. Left for the release: the Windows
    Setup's upgrade over 1.0.x on the reference PC (release.md, Windows).
 
+## The launcher's Setup (2026-11-28)
+
+Until 2.3.0 the launcher's Windows Setup and MechWarrior 3 alone's (mech3-re) shared one AppId,
+`{920C98A6-550D-41A3-839E-540B93B8F40D}`, and the folder `Program Files\MechWarrior 3 Rebuild`: either one
+installed over the other (install-matrix.md, row 2). From 2.3.0 each has its own. The launcher's is
+`{5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3}`, named "BattleTech launcher", in `Program Files\BattleTech` (or
+the player's own `Programs\BattleTech` for "only for me"); MechWarrior 3 alone's is
+`{8C7000EA-0732-4C93-ACD2-A39F84FC8CCD}` (mech3-re). The old AppId retires. Each new Setup reads the old registration once and takes only its
+own shape (`tools/windows/installer.iss`, [Code]):
+
+| The old folder holds | Whose | The launcher's Setup |
+|---|---|---|
+| mw3launcher.exe, and no mw3.exe or else mw3pm.exe too | the launcher (1.2.4 and before carried the games; 1.3.0 on, the launcher alone) | takes it over: installs into BattleTech, then runs the old uninstaller (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, waited for until its key is gone), then makes its own shortcuts again (that uninstaller removes `BattleTech.lnk`, the same name) and points taskbar pins that go exactly to the old exe at the new one. A folder the player chose (not the old default name) is updated in place: no old uninstaller, only its key and its `unins000.*` removed (this install's is `unins001`). |
+| mw3.exe and no mw3pm.exe | MechWarrior 3 alone 1.8.x (it carried the launcher and started it) | leaves it to that game's Setup: installs fresh into BattleTech, removes only `<alone>\mw3launcher.exe`, points "MechWarrior 3.lnk" (Start menu and desktop of that install's hive, taskbar pins; only shortcuts going exactly to its mw3launcher.exe) at its mw3.exe, keeps its shortcuts and registration. The folder page refuses that folder. |
+| anything else | not ours to judge | left alone, logged |
+
+The same takeover covers the launcher's own new registration in the other install mode (all users / only for
+me), so a mode switch leaves one launcher. A just-me Setup cannot change an all-users install (HKLM): it
+logs that and says on its last page that the other copy is still there and how to remove it. Every step goes to
+Setup's log (`SetupLogging`, `%TEMP%\Setup Log <date>.txt`, or `/LOG=<file>`). A failure while installing rolls back
+before any of this runs, so a working launcher stays in the old place, and the log says why.
+
+**The portable copy** (the zip, `MW3-Rebuild-<v>-win64.zip`, its top folder `BattleTech` from 2.3.0): a copy
+with no `unins*.exe` beside it updates from the zip, not the Setup (`sdlfe::portable_copy`,
+`sdlfe::self_asset`, `sdlfe::install_portable`). The zip is unpacked beside the program
+(`.launcher-update`), each file of the package is renamed in over the old one, the old moved aside as
+`<name>.update-old` (a running exe can be renamed on Windows, not overwritten), the launcher itself last; any
+failure puts every file back ("this copy is as it was"). The player's own files in that folder are untouched.
+The next start removes the leftovers (`clear_update_leftovers`). `MW3_UPDATE_PORTABLE=<folder>` for checks.
+Test: `sdl_update_replaces_a_portable_copy_in_place` (replaced with the player's file kept, a blocked file
+undoing everything, a zip without the launcher refused, the leftovers cleared, the zip asked for only by a
+portable copy). Break: the undo skipped: caught (2 checks).
+
+**Checks** (`tools/windows/check_install.ps1`): after each Setup run, what is registered in which hive and
+where, the uninstaller, the shortcuts, the earlier registration's fate (gone, or MechWarrior 3 alone kept with
+its shortcuts on mw3.exe), no pin left on the old exe, the program answering `--version`, and for the chain
+MechWarrior 3's own registration. `-Breaks` runs every check against a wrong expectation too and fails if one
+passes. Test builds take `/DLauncherAppId=` and `/DSharedAppId=` (stand-ins, so the real old registration
+on the reference PC is never touched) and `/DFailForTest` (fails after its files). The cases: all users, just
+me, a mode switch, a self-update, the portable copy, a forced failure, and the chain (a 1.8.2 alone install,
+its launcher's update to this one, then MechWarrior 3 alone's new Setup: one MW3 registration and one launcher
+registration, both working).
+
 ## Two homes for every release (2026-11-22)
 
 Every family repo and its releases (with `SHA256SUMS`) are copied from GitHub

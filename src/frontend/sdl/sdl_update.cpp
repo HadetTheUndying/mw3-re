@@ -416,8 +416,9 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
   Downloaded d;
   const bool allow_file = std::getenv("MW3_UPDATE_API") != nullptr;  // checks: a fixture's file:// assets
   const u::Platform platform = u::this_platform();
-  const u::Asset* package = u::platform_asset(r, platform);
-  if (!package) return d.words = std::string("This release has no ") + u::platform_package_words(platform) + " to download.", d;
+  const u::Asset* package = self_asset(r);  // a portable copy's zip, else the platform's own
+  if (!package)
+    return d.words = std::string("This release has no ") + (portable_copy() ? "Windows zip" : u::platform_package_words(platform)) + " to download.", d;
   std::error_code ec;
   fs::create_directories(dir, ec);
   const std::string path = (fs::path(dir) / package->name).string();
@@ -517,10 +518,146 @@ bool start_detached(const std::string& program) {
   return true;
 }
 
+namespace {
+constexpr const char* kAside = ".update-old";             // a portable copy's file replaced, until it can go
+constexpr const char* kPortableStaging = ".launcher-update";  // the zip unpacked inside the copy (sdl_games marks it)
+#if defined(_WIN32)
+constexpr const char* kLauncherExe = "mw3launcher.exe";
+#else
+constexpr const char* kLauncherExe = "mw3launcher";
+#endif
+
+std::string portable_dir() {
+  if (const char* d = std::getenv("MW3_UPDATE_PORTABLE"); d && *d) return d;
+  const char* base = SDL_GetBasePath();  // the folder of the running program
+  return base ? base : "";
+}
+
+bool ends_with_lower(std::string s, const std::string& end) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
+}
+}  // namespace
+
+bool portable_copy() {
+  if (const char* d = std::getenv("MW3_UPDATE_PORTABLE"); d && *d) return true;
+#if defined(_WIN32)
+  const std::string dir = portable_dir();
+  if (dir.empty()) return false;
+  std::error_code ec;
+  for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(dir), ec)) {
+    std::string n = e.path().filename().u8string();
+    for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (n.rfind("unins", 0) == 0 && ends_with_lower(n, ".exe")) return false;  // a Setup's install (Inno's uninstaller)
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
+const upgrades::update::Asset* self_asset(const upgrades::update::Release& r) {
+  namespace u = upgrades::update;
+  return portable_copy() ? u::portable_zip(r) : u::platform_asset(r, u::this_platform());
+}
+
+Installed install_portable(const std::string& zip, const std::string& dir) {
+  Installed in;
+  std::error_code ec;
+  const fs::path base = fs::u8path(dir), staged = base / kPortableStaging;
+  std::string error;
+  std::printf("mw3: launcher: update: a portable copy at %s, replaced from %s\n", dir.c_str(), fs::path(zip).filename().string().c_str());
+  if (!games::unzip_staged(zip, staged.string(), &error)) {
+    games::clear_staged(staged.string());
+    return in.words = "The update could not be unpacked (" + error + "): nothing was changed.", in;
+  }
+  // unzip takes off the zip's one top folder (BattleTech; MW3-Rebuild-<v>-win64 before).
+  if (!fs::is_regular_file(staged / kLauncherExe, ec)) {
+    games::clear_staged(staged.string());
+    return in.words = std::string("The downloaded zip holds no ") + kLauncherExe + ": nothing was changed.", in;
+  }
+  std::vector<fs::path> files;
+  for (fs::recursive_directory_iterator it(staged, ec), end; !ec && it != end; it.increment(ec))
+    if (it->is_regular_file(ec) && it->path().filename() != ".rebuild-staging")  // sdl_games' mark, not the package's
+      files.push_back(it->path().lexically_relative(staged));
+  // In name order, the launcher itself last: a failure leaves the running program untouched as long as it can.
+  std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
+    const bool ae = a == kLauncherExe, be = b == kLauncherExe;
+    return ae != be ? be : a < b;
+  });
+  struct Step {
+    fs::path target, aside;
+    bool had = false;
+  };
+  std::vector<Step> done;
+  auto undo = [&](const std::string& why) {
+    for (auto s = done.rbegin(); s != done.rend(); ++s) {
+      std::error_code e;
+      fs::rename(s->target, staged / s->target.lexically_relative(base), e);
+      if (s->had) fs::rename(s->aside, s->target, e);
+    }
+    games::clear_staged(staged.string());
+    std::printf("mw3: launcher: update: undone: %s\n", why.c_str());
+    return in.words = "The update could not be put in place (" + why + "): this copy is as it was.", in;
+  };
+  for (const fs::path& rel : files) {
+    Step s;
+    s.target = base / rel;
+    s.had = fs::exists(fs::symlink_status(s.target, ec));
+    if (s.had) {
+      s.aside = s.target;
+      s.aside += kAside;
+      for (int n = 1; fs::exists(fs::symlink_status(s.aside, ec)); ++n) {  // a leftover still held: another name
+        fs::remove(s.aside, ec);
+        if (!fs::exists(fs::symlink_status(s.aside, ec))) break;
+        s.aside = s.target, s.aside += kAside + std::to_string(n);
+      }
+      fs::rename(s.target, s.aside, ec);
+      if (ec) return undo(rel.u8string() + " could not be moved aside: " + ec.message());
+    } else {
+      fs::create_directories(s.target.parent_path(), ec);
+    }
+    fs::rename(staged / rel, s.target, ec);
+    if (ec) {
+      std::error_code e;
+      if (s.had) fs::rename(s.aside, s.target, e);
+      return undo(rel.u8string() + " could not be put in place: " + ec.message());
+    }
+    done.push_back(s);
+  }
+  size_t left = 0;
+  for (const Step& s : done)
+    if (s.had && (fs::remove(s.aside, ec), fs::exists(fs::symlink_status(s.aside, ec)))) ++left;
+  games::clear_staged(staged.string());
+  std::printf("mw3: launcher: update: %zu files put in place, %zu old ones left for the next start\n", done.size(), left);
+  in.ok = true;
+  in.words = "Updated in place: the BattleTech launcher starts again now.";
+  in.restart = (base / kLauncherExe).u8string();
+  return in;
+}
+
+// At the start of a portable copy: what an update left (a running program's old file, an unpacking stopped short).
+void clear_update_leftovers() {
+  if (!portable_copy()) return;
+  const fs::path base = fs::u8path(portable_dir());
+  std::error_code ec;
+  std::vector<fs::path> old;
+  for (fs::recursive_directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string n = it->path().filename().u8string();
+    if (n == kPortableStaging) it.disable_recursion_pending();
+    else if (it->is_regular_file(ec) && n.find(kAside) != std::string::npos) old.push_back(it->path());
+  }
+  for (const fs::path& p : old) fs::remove(p, ec);
+  games::clear_staged((base / kPortableStaging).string());
+  if (!old.empty()) std::printf("mw3: launcher: update: %zu files the last update replaced, removed\n", old.size());
+}
+
 Installed install_update(const std::string& download) {
   Installed in;
   std::error_code ec;
   if (!fs::is_regular_file(download, ec)) return in.words = "The downloaded file is gone: nothing was installed.", in;
+  // A portable copy's zip (self_asset): its own files replaced in place, no Setup.
+  if (ends_with_lower(download, ".zip")) return install_portable(download, portable_dir());
 #if defined(_WIN32)
   // The new Setup, as a player would run it (Inno Setup, the same AppId: an upgrade in place); the launcher quits.
   if (!start_detached(download)) return in.words = "The new Setup could not be started: run it yourself from " + download + ".", in;

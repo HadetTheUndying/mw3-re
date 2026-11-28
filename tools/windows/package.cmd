@@ -1,10 +1,10 @@
 @echo off
 rem Builds the launcher's package for players (docs/launcher.md, Games on demand: the launcher downloads each game,
-rem so no game is in it): build-win\dist\MW3-Rebuild-<git describe>-win64\ and its .zip, with mw3launcher.exe, the
-rem DLLs it loads (SDL3, the Visual C++ runtime), README.txt, THIRD-PARTY.txt and the libraries' licence files, and
-rem the installer MW3-Rebuild-Setup-<git describe>.exe (Inno Setup, tools\windows\installer.iss). The names and the
-rem AppId are every earlier launcher's, so the updater takes it. Its own build tree, build-win-pkg, configured with
-rem MW3_PACKAGE.
+rem so no game is in it): build-win\dist\MW3-Rebuild-<git describe>-win64\BattleTech\ and its .zip (the folder
+rem BattleTech at its top), with mw3launcher.exe, the DLLs it loads (SDL3, the Visual C++ runtime), README.txt,
+rem THIRD-PARTY.txt and the libraries' licence files, and the installer MW3-Rebuild-Setup-<git describe>.exe (Inno
+rem Setup, tools\windows\installer.iss). The file names are every earlier launcher's, so their updaters take it.
+rem Its own build tree, build-win-pkg, configured with MW3_PACKAGE.
 rem Usage: tools\windows\package.cmd
 setlocal
 cd /d "%~dp0\..\.."
@@ -35,8 +35,9 @@ rem The program's own version (CMakeLists.txt: never older than a release).
 set /p VER=<build-win-pkg\mw3_version.txt
 if not defined VER set VER=dev
 set NAME=%MW3_PKG_STEM%-%VER%-win64
-set DIST=build-win\dist\%NAME%
-if exist "%DIST%" rmdir /s /q "%DIST%"
+rem The zip's top folder is BattleTech, the installer's folder name, so a portable copy unpacks as one.
+set DIST=build-win\dist\%NAME%\BattleTech
+if exist "build-win\dist\%NAME%" rmdir /s /q "build-win\dist\%NAME%"
 if exist "build-win\dist\%NAME%.zip" del "build-win\dist\%NAME%.zip"
 mkdir "%DIST%\licenses" || exit /b 1
 
@@ -90,7 +91,7 @@ copy /y extern\re-setup-kit\third_party\monocypher\LICENCE.md "%DIST%\licenses\m
 rem Every DLL the launcher loads is in the folder or part of Windows; no game file or game program is.
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\check_dist.ps1 "%DIST%" || exit /b 1
 
-tar -a -c -f "build-win\dist\%NAME%.zip" -C build-win\dist "%NAME%" || exit /b 1
+tar -a -c -f "build-win\dist\%NAME%.zip" -C "build-win\dist\%NAME%" BattleTech || exit /b 1
 
 rem The installer, MW3-Rebuild-Setup-<version>.exe (tools\windows\installer.iss),
 rem with Inno Setup's compiler: iscc on the PATH (scoop's shim), else its usual folders.

@@ -98,6 +98,9 @@ std::vector<std::string> notes_lines(const std::string& markdown);
 // release are other names, never taken.
 Platform this_platform();
 const Asset* platform_asset(const Release& r, Platform p);
+// The Windows zip of the launcher's bundle (MW3-Rebuild-<v>-win64.zip): what a portable copy updates from (2026-11-28,
+// a copy unpacked from the zip, no Setup beside it: sdl_update.h portable_copy). Null when the release has none.
+const Asset* portable_zip(const Release& r);
 const char* platform_package_words(Platform p);  // "the Windows Setup", for the words when it is missing
 
 // The SHA-256 SHA256SUMS gives `name` ("<64 hex>  <name>" or "<hex> *<name>"), lower case; empty when none.
