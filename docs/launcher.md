@@ -1845,8 +1845,19 @@ alone handed back with and without rights, the forced failure, the chain with Me
 portable zip's layout, the uninstaller leaving a game's subfolder), every Setup built there with stand-in AppIds, the old ones from git (the launcher's before
 2.3.0, MechWarrior 3 alone 1.8.2's) and installed into a scratch folder named like the old default. The shortcuts
 of the names the Setups use are saved first and put back byte for byte after every case, and the real
-MechWarrior 3 Rebuild folder and registration are compared before and after. The self-update and the portable
-copy's update go through the launcher's UPDATE screen, so they are run by hand.
+MechWarrior 3 Rebuild folder and registration are compared before and after. Cases 18 to 20 (2026-11-28) open
+the launcher's window, so they run in the desktop session (a one-off scheduled task, `-Cases 18,19,20 -KitStub
+<kit_stub.exe>`, the script called with `&`: through `powershell -File` PowerShell 5.1 reads the list as one
+number, and a number with no case fails), never over ssh, against file:// fixtures (`MW3_UPDATE_API`, a
+sources.json taking the fixture's unsigned SHA256SUMS, no catalog fetched, counts to a closed port):
+18, the launcher before 2.3.0 updating itself through CHECK FOR UPDATES (`MW3_LAUNCHER_NAV`,
+`MW3_LAUNCHER_UPDATE_GO`): the new Setup downloaded, checked and started, `MW3_UPDATE_SETUP_ARGS` (checks only:
+its arguments, one per line) making it silent, then the install checked as case 6 does; 19, the portable copy
+updating itself while it runs: the zip's files renamed in, the running ones set aside and listed, a game's
+folder beside it untouched, and the next start removing only the listed ones; 20, a kit game
+(`tools/windows/kit_stub.c`) started from its panel, its output in `<key>-output.log` and, when it fails at
+its start, its last line on the status line and its game files offered. All passed on the reference PC
+(d3f0140f..2bc9a382).
 
 ## Two homes for every release (2026-11-22)
 
