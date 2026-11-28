@@ -25,7 +25,7 @@
 #   --identity "<IDENTITY>" is RE_SIGN_IDENTITY given on the command line.
 #
 # Out: build-mac/dist/MechWarrior 3.app and
-#      build-mac/dist/MW3-Rebuild-<git describe>-mac.dmg
+#      build-mac/dist/BattleTech-Launcher-<git describe>-mac.dmg
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SIGNER=extern/re-setup-kit/tools/macos/sign_notarize.sh
@@ -45,7 +45,7 @@ NOTARIZE=0; [ "$MODE" = notarize ] && NOTARIZE=1
 if [ -z "$DEPS" ]; then
   echo "note: Homebrew's libraries (this Mac's macOS, arm64 only); THIRD-PARTY.txt describes the --deps build: not for release" >&2
 fi
-NAME="MechWarrior 3"  # the app as installed (CFBundleName, the display name); the DMG keeps MW3-Rebuild-
+NAME="MechWarrior 3"  # the app as installed (CFBundleName, the display name); the DMG is BattleTech-Launcher-
 BUNDLE_ID="com.owenmorgan.mw3rebuild"
 OUT=build-mac/dist
 APP="$OUT/$NAME.app"
@@ -262,7 +262,7 @@ for p in mw3 mw3pm mw1 mw3import; do [ ! -e "$APP/Contents/MacOS/$p" ] || { echo
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")" = mw3launcher ] || { echo "the app does not start the launcher" >&2; exit 1; }
 
 # The DMG: the app and a link to Applications, compressed, signed.
-DMG="$OUT/MW3-Rebuild-$VER-mac.dmg"
+DMG="$OUT/BattleTech-Launcher-$VER-mac.dmg"
 STAGE="build-mac/dmg"
 rm -rf "$STAGE" "$DMG" && mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"

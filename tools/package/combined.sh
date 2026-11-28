@@ -46,10 +46,12 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 
 if [ "$PLATFORM" = mac ]; then
   (cd "$dir" && tools/macos/make_app.sh ${EXTRA[@]+"${EXTRA[@]}"})
-  cp "$dir"/build-mac/dist/MW3-Rebuild-*-mac.dmg "$OUT/"
+  cp "$dir"/build-mac/dist/BattleTech-Launcher-*-mac.dmg "$OUT/"
 else
   (cd "$dir" && tools/linux/make-appimage.sh "${EXTRA[@]}")
-  cp "$dir"/build-linux-pkg/dist/MW3-Rebuild-*-x86_64.AppImage "$OUT/"
+  cp "$dir"/build-linux-pkg/dist/BattleTech-Launcher-*-x86_64.AppImage "$OUT/"
 fi
+# 2.3.0 only: MW3-Rebuild-* copies of the same files, the names 2.2.0's updater looks for (docs/release.md).
+for f in "$OUT"/BattleTech-Launcher-*; do cp "$f" "$OUT/MW3-Rebuild-${f##*/BattleTech-Launcher-}"; done
 python3 -I tools/package/sums.py "$OUT"
 ls -l "$OUT"

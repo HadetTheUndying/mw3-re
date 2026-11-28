@@ -17,7 +17,7 @@ best; 1.0 plays). No part of an original game is in any download.
 
 Installing
 ----------
-Run MW3-Rebuild-Setup.exe and start "BattleTech" from the Start menu or the
+Run BattleTech-Launcher-Setup.exe and start "BattleTech" from the Start menu or the
 desktop. (Or, from the zip: unzip this folder anywhere and run
 mw3launcher.exe.) The setup asks for the folder every time. Installed over
 an earlier version, it removes that package's game programs from the

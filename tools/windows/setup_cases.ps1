@@ -5,7 +5,7 @@
 # both modes are saved first and put back at the end, byte for byte, with the install folders made by the cases
 # removed; the real MechWarrior 3 Rebuild folder and its registration are compared before and after.
 #
-#   setup_cases.ps1 -Work <empty scratch folder> -New <package folder: ...\MW3-Rebuild-<v>-win64\BattleTech>
+#   setup_cases.ps1 -Work <empty scratch folder> -New <package folder: ...\BattleTech-Launcher-<v>-win64\BattleTech>
 #                   -Version <v> [-Cases 1,2,...] [-Mw3Setup <MechWarrior 3 alone's Setup (mech3-re) built with
 #                   /DStem=MW3-alone /DSharedAppId=<$TS below> /DAloneAppId=<-Mw3AppId>> -Mw3AppId <its stand-in>]
 # MechWarrior 3 alone's Setup installs in place in the old alone folder it finds by the old shared key (-Mw3Dir,
@@ -229,7 +229,7 @@ try {
           $r = Run-Setup $Mw3Setup 'CURRENTUSER' ''
           Expect '12 chain' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-Mw3AppId', $Mw3AppId, '-Mw3Dir', $Mw3Dir) }
       13 { Log 'case 13: the portable zip unpacked (its top folder BattleTech)'
-          $zip = Get-ChildItem -LiteralPath (Split-Path -Parent (Split-Path -Parent $New)) -Filter "MW3-Rebuild-*-win64.zip" | Select-Object -First 1
+          $zip = Get-ChildItem -LiteralPath (Split-Path -Parent (Split-Path -Parent $New)) -Filter "*-win64.zip" | Select-Object -First 1
           $into = Join-Path $PF 'portable'
           New-Item -ItemType Directory -Force $into | Out-Null
           $ErrorActionPreference = 'Continue'; & tar -x -f $zip.FullName -C $into 2>&1 | Out-Null; $ErrorActionPreference = 'Stop'

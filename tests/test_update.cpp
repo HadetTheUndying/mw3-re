@@ -201,6 +201,19 @@ TEST(update_picks_the_platforms_package_and_its_sum) {
   EXPECT(u::platform_asset(r, u::Platform::kLinux)->name == "MW3-Rebuild-1.2.0-x86_64.AppImage");
   r.assets.erase(r.assets.begin() + 8, r.assets.begin() + 11);  // the combined ones gone: the games alone never taken
   EXPECT(!u::platform_asset(r, u::Platform::kMac) && !u::platform_asset(r, u::Platform::kWindows));
+  // 2.3.0 (2026-11-28): BattleTech-Launcher-... first, the old MW3-Rebuild-... copies (for 2.2.0's updater) after.
+  u::Release both;
+  both.tag = "v2.3.0";
+  for (const char* n : {"MW3-Rebuild-Setup-v2.3.0.exe", "MW3-Rebuild-v2.3.0-mac.dmg", "MW3-Rebuild-v2.3.0-x86_64.AppImage", "MW3-Rebuild-v2.3.0-win64.zip",
+                        "Mech3-Setup-v1.8.3.exe", "Mech3-v1.8.3-win64.zip", "BattleTech-Launcher-Setup-v2.3.0.exe", "BattleTech-Launcher-v2.3.0-mac.dmg",
+                        "BattleTech-Launcher-v2.3.0-x86_64.AppImage", "BattleTech-Launcher-v2.3.0-win64.zip"})
+    both.assets.push_back({n, std::string("https://x/") + n, 100});
+  EXPECT(u::platform_asset(both, u::Platform::kWindows)->name == "BattleTech-Launcher-Setup-v2.3.0.exe");
+  EXPECT(u::platform_asset(both, u::Platform::kMac)->name == "BattleTech-Launcher-v2.3.0-mac.dmg");
+  EXPECT(u::platform_asset(both, u::Platform::kLinux)->name == "BattleTech-Launcher-v2.3.0-x86_64.AppImage");
+  EXPECT(u::portable_zip(both) && u::portable_zip(both)->name == "BattleTech-Launcher-v2.3.0-win64.zip");
+  both.assets.erase(both.assets.begin(), both.assets.begin() + 4);  // the new names alone: still found, never a game's
+  EXPECT(u::platform_asset(both, u::Platform::kWindows)->name == "BattleTech-Launcher-Setup-v2.3.0.exe" && u::portable_zip(both)->name == "BattleTech-Launcher-v2.3.0-win64.zip");
   const std::string h1(64, 'a'), h2 = "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
   const std::string sums = h1 + "  MW3-Rebuild-1.2.0-mac.dmg\r\n" + h2 + " *MW3-Rebuild-Setup-1.2.0.exe\nnot a line\n" + std::string(63, 'b') + "  short.dmg\n";
   EXPECT(u::sums_line(sums, "MW3-Rebuild-1.2.0-mac.dmg") == h1);

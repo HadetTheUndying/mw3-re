@@ -75,6 +75,6 @@ grep -qx 'Exec=mw3launcher' "$APPDIR"/*.desktop || { echo "the AppImage does not
 # No local path or user name in anything shipped (release.md, Privacy).
 python3 -I tools/deps/check_paths.py "$APPDIR" || exit 1
 mkdir -p build-linux-pkg/dist
-OUT="build-linux-pkg/dist/MW3-Rebuild-$VER-x86_64.AppImage"
+OUT="build-linux-pkg/dist/BattleTech-Launcher-$VER-x86_64.AppImage"
 ARCH=x86_64 "$TOOLS/appimagetool-x86_64.AppImage" --runtime-file "$TOOLS/runtime-x86_64" "$APPDIR" "$OUT"
 echo "$OUT"

@@ -93,12 +93,12 @@ Release with_homes(const Homes& h, const std::string& tag, const std::function<b
 // items as "• ", **bold**, *italic* and `code` marks dropped, [text](url) as its text, blank runs as one.
 std::vector<std::string> notes_lines(const std::string& markdown);
 
-// The package each platform installs (docs/release.md, the packages' names): Windows' MW3-Rebuild-Setup-<v>.exe,
-// The Mac's MW3-Rebuild-<v>-mac.dmg, Linux's MW3-Rebuild-<v>-x86_64.AppImage. The games' own downloads on the same
-// release are other names, never taken.
+// The package each platform installs (docs/release.md, the packages' names): Windows' BattleTech-Launcher-Setup-<v>.exe,
+// the Mac's BattleTech-Launcher-<v>-mac.dmg, Linux's BattleTech-Launcher-<v>-x86_64.AppImage; MW3-Rebuild-... before
+// 2.3.0, taken when a release has no new name. The games' own downloads on the same release are other names, never taken.
 Platform this_platform();
 const Asset* platform_asset(const Release& r, Platform p);
-// The Windows zip of the launcher's bundle (MW3-Rebuild-<v>-win64.zip): what a portable copy updates from (2026-11-28,
+// The Windows zip of the launcher's bundle (BattleTech-Launcher-<v>-win64.zip, MW3-Rebuild- before): what a portable copy updates from (2026-11-28,
 // a copy unpacked from the zip, no Setup beside it: sdl_update.h portable_copy). Null when the release has none.
 const Asset* portable_zip(const Release& r);
 const char* platform_package_words(Platform p);  // "the Windows Setup", for the words when it is missing

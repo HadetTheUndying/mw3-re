@@ -1,9 +1,10 @@
 @echo off
 rem Builds the launcher's package for players (docs/launcher.md, Games on demand: the launcher downloads each game,
-rem so no game is in it): build-win\dist\MW3-Rebuild-<git describe>-win64\BattleTech\ and its .zip (the folder
+rem so no game is in it): build-win\dist\BattleTech-Launcher-<git describe>-win64\BattleTech\ and its .zip (the folder
 rem BattleTech at its top), with mw3launcher.exe, the DLLs it loads (SDL3, the Visual C++ runtime), README.txt,
-rem THIRD-PARTY.txt and the libraries' licence files, and the installer MW3-Rebuild-Setup-<git describe>.exe (Inno
-rem Setup, tools\windows\installer.iss). The file names are every earlier launcher's, so their updaters take it.
+rem THIRD-PARTY.txt and the libraries' licence files, and the installer BattleTech-Launcher-Setup-<git describe>.exe
+rem (Inno Setup, tools\windows\installer.iss). Named BattleTech-Launcher-* from 2.3.0 (MW3-Rebuild-* before; the
+rem release also carries old-name copies once, tools\package\combined.cmd, so 2.2.0's updater finds it).
 rem Its own build tree, build-win-pkg, configured with MW3_PACKAGE.
 rem Usage: tools\windows\package.cmd
 setlocal
@@ -23,7 +24,7 @@ rem The setup kit's archives: a package always reads them.
 if not exist deps\archive\lib\archive.lib (echo No deps\archive: run tools\windows\build_deps_archive.cmd first. & exit /b 1)
 if not exist deps\archive\share\licenses\libarchive-3.7.9\COPYING (echo deps\archive has no licences: run tools\windows\build_deps_archive.cmd again. & exit /b 1)
 
-set MW3_PKG_STEM=MW3-Rebuild
+set MW3_PKG_STEM=BattleTech-Launcher
 
 rem The build, from scratch each time so the version and the switches are this checkout's.
 if exist build-win-pkg rmdir /s /q build-win-pkg
@@ -93,7 +94,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\check_dist.ps1
 
 tar -a -c -f "build-win\dist\%NAME%.zip" -C "build-win\dist\%NAME%" BattleTech || exit /b 1
 
-rem The installer, MW3-Rebuild-Setup-<version>.exe (tools\windows\installer.iss),
+rem The installer, BattleTech-Launcher-Setup-<version>.exe (tools\windows\installer.iss),
 rem with Inno Setup's compiler: iscc on the PATH (scoop's shim), else its usual folders.
 set ISCC=
 for %%i in (iscc.exe) do if not "%%~$PATH:i"=="" set "ISCC=%%~$PATH:i"

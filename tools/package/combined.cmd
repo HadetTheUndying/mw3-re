@@ -32,8 +32,15 @@ mkdir "%OUT%" || exit /b 1
 pushd "%DIR%" || exit /b 1
 call tools\windows\package.cmd || (popd & exit /b 1)
 popd
-copy /y "%DIR%\build-win\dist\MW3-Rebuild-Setup-*.exe" "%OUT%\" >nul || exit /b 1
-copy /y "%DIR%\build-win\dist\MW3-Rebuild-*-win64.zip" "%OUT%\" >nul || exit /b 1
+copy /y "%DIR%\build-win\dist\BattleTech-Launcher-Setup-*.exe" "%OUT%\" >nul || exit /b 1
+copy /y "%DIR%\build-win\dist\BattleTech-Launcher-*-win64.zip" "%OUT%\" >nul || exit /b 1
+rem 2.3.0 only: MW3-Rebuild-* copies of the same files, the names 2.2.0's updater looks for (docs/release.md).
+setlocal EnableDelayedExpansion
+for %%f in ("%OUT%\BattleTech-Launcher-*") do (
+  set "n=%%~nxf"
+  copy /y "%%f" "%OUT%\MW3-Rebuild-!n:BattleTech-Launcher-=!" >nul || exit /b 1
+)
+endlocal
 python tools\package\sums.py "%OUT%" || exit /b 1
 dir /b "%OUT%"
 exit /b 0

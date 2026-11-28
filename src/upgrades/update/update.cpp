@@ -159,27 +159,29 @@ Platform this_platform() {
 #endif
 }
 
-const Asset* platform_asset(const Release& r, Platform p) {
-  const auto ends = [](const std::string& s, const char* e) {
-    const size_t n = std::strlen(e);
-    return s.size() >= n && s.compare(s.size() - n, n, e) == 0;
-  };
-  for (const Asset& a : r.assets) {
-    const bool ours = p == Platform::kWindows ? a.name.rfind("MW3-Rebuild-Setup-", 0) == 0 && ends(a.name, ".exe")
-                      : p == Platform::kMac   ? a.name.rfind("MW3-Rebuild-", 0) == 0 && ends(a.name, "-mac.dmg")
-                                              : a.name.rfind("MW3-Rebuild-", 0) == 0 && ends(a.name, "-x86_64.AppImage");
-    if (ours && !a.url.empty()) return &a;
-  }
+namespace {
+// The launcher's own downloads: BattleTech-Launcher-<v>-... from 2.3.0, MW3-Rebuild-<v>-... before (2.3.0 carries
+// both, so 2.2.0 finds its update); the new name first.
+constexpr const char* kSelfStems[] = {"BattleTech-Launcher-", "MW3-Rebuild-"};
+bool ends_with(const std::string& s, const char* e) {
+  const size_t n = std::strlen(e);
+  return s.size() >= n && s.compare(s.size() - n, n, e) == 0;
+}
+const Asset* self_named(const Release& r, const std::string& middle, const char* end) {
+  for (const char* stem : kSelfStems)
+    for (const Asset& a : r.assets)
+      if (a.name.rfind(stem + middle, 0) == 0 && ends_with(a.name, end) && !a.url.empty()) return &a;
   return nullptr;
+}
+}  // namespace
+
+const Asset* platform_asset(const Release& r, Platform p) {
+  return p == Platform::kWindows ? self_named(r, "Setup-", ".exe")
+         : p == Platform::kMac   ? self_named(r, "", "-mac.dmg")
+                                 : self_named(r, "", "-x86_64.AppImage");
 }
 
-const Asset* portable_zip(const Release& r) {
-  for (const Asset& a : r.assets) {
-    const std::string& n = a.name;
-    if (n.rfind("MW3-Rebuild-", 0) == 0 && n.size() > 10 && n.compare(n.size() - 10, 10, "-win64.zip") == 0 && !a.url.empty()) return &a;
-  }
-  return nullptr;
-}
+const Asset* portable_zip(const Release& r) { return self_named(r, "", "-win64.zip"); }
 
 const char* platform_package_words(Platform p) {
   return p == Platform::kWindows ? "the Windows Setup" : p == Platform::kMac ? "the Mac app (.dmg)" : "the Linux AppImage";
