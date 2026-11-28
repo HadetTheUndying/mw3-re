@@ -2705,6 +2705,10 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
     for (const char* f : {"SDL3.dll", "README.txt", "assets/launcher/font.ttf"}) std::ofstream(c / f) << "old " << f;
     std::ofstream(c / exe) << "old launcher";
     std::ofstream(c / "my notes.txt") << "the player's";
+    // The family folder's root: a game's folder beside the launcher, with an aside-looking file of its own.
+    fs::create_directories(c / "MechWarrior 3" / "install", ec);
+    std::ofstream(c / "MechWarrior 3" / "rebuild-game-folder.txt") << "mw3";
+    std::ofstream(c / "MechWarrior 3" / "install" / "SDL3.dll.update-old") << "the game's";
     return c;
   };
   auto write_zip = [](const std::string& to, const std::vector<std::pair<std::string, std::string>>& entries) {
@@ -2735,7 +2739,11 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
   EXPECT(in.ok && in.restart == (good / exe).string() && read(good / exe) == "new launcher" && read(good / "SDL3.dll") == "new SDL3.dll");
   EXPECT(read(good / "assets/launcher/font.ttf") == "new font" && read(good / "assets/launcher/new.png") == "new png");
   EXPECT(read(good / "README.txt") == "old README.txt" && read(good / "my notes.txt") == "the player's");
-  EXPECT(!fs::exists(good / ".launcher-update", ec) && !fs::exists(good / (exe + ".update-old"), ec));
+  EXPECT(!fs::exists(good / ".launcher-update", ec) && !fs::exists(good / (exe + ".update-old"), ec) && !fs::exists(good / ".launcher-update-old.txt", ec));
+  auto game_kept = [&](const fs::path& c) {
+    return read(c / "MechWarrior 3" / "rebuild-game-folder.txt") == "mw3" && read(c / "MechWarrior 3" / "install" / "SDL3.dll.update-old") == "the game's";
+  };
+  EXPECT(game_kept(good));
   // One file that cannot be put in place (a file where the zip has a folder): all undone, the copy as it was.
   const fs::path bad = copy_at("bad");
   fs::remove_all(bad / "assets", ec);
@@ -2743,18 +2751,22 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
   const sdlfe::Installed no = sdlfe::install_portable(zip, bad.string());
   std::printf("portable, blocked: %s\n", no.words.c_str());
   EXPECT(!no.ok && no.restart.empty() && no.words.find("this copy is as it was") != std::string::npos);
-  EXPECT(read(bad / exe) == "old launcher" && read(bad / "SDL3.dll") == "old SDL3.dll" && read(bad / "assets") == "a file in the way");
+  EXPECT(read(bad / exe) == "old launcher" && read(bad / "SDL3.dll") == "old SDL3.dll" && read(bad / "assets") == "a file in the way" && game_kept(bad));
   EXPECT(!fs::exists(bad / ".launcher-update", ec) && !fs::exists(bad / (exe + ".update-old"), ec) && !fs::exists(bad / "SDL3.dll.update-old", ec));
   // A zip without the launcher in it: refused before anything moves.
   const std::string other = (dir / "other.zip").string();
   write_zip(other, {{"Game/game.exe", "x"}});
   EXPECT(!sdlfe::install_portable(other, good.string()).ok && read(good / exe) == "new launcher");
-  // The next start: an update's leftovers removed, only in a portable copy.
+  // The next start: the leftovers the update listed (files it could not remove while they ran) removed, and nothing
+  // else: not an aside-named file it never listed (the game's), not a listed path outside the copy.
   std::ofstream(good / (exe + ".update-old")) << "held";
   std::ofstream(good / "assets/launcher/x.png.update-old") << "held";
+  std::ofstream(dir / "outside.update-old") << "not the copy's";
+  std::ofstream(good / ".launcher-update-old.txt") << exe << ".update-old\nassets/launcher/x.png.update-old\n../outside.update-old\nmy notes.txt\n";
   setenv("MW3_UPDATE_PORTABLE", good.string().c_str(), 1);
   sdlfe::clear_update_leftovers();
   EXPECT(!fs::exists(good / (exe + ".update-old"), ec) && !fs::exists(good / "assets/launcher/x.png.update-old", ec) && read(good / "my notes.txt") == "the player's");
+  EXPECT(read(dir / "outside.update-old") == "not the copy's" && game_kept(good) && !fs::exists(good / ".launcher-update-old.txt", ec));
   // The file asked for: the zip for a portable copy, the platform's own otherwise.
   upgrades::update::Release r;
   r.tag = "v9.0.0";
@@ -2765,12 +2777,25 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
   }
   const upgrades::update::Asset* portable = sdlfe::self_asset(r);
   unsetenv("MW3_UPDATE_PORTABLE");
-#if defined(_WIN32)  // the test's own folder has no unins*.exe, so it is a portable copy too: the platform's file asked directly
-  const upgrades::update::Asset* usual = upgrades::update::platform_asset(r, upgrades::update::this_platform());
+  EXPECT(portable && portable->name == "MW3-Rebuild-9.0.0-win64.zip");
+  // By the folder (the test's own has no unins*.exe, so on Windows it reads as portable): a Setup's install, Inno's
+  // uninstaller beside the program, takes the Setup on Windows; a folder without one the zip. Elsewhere the platform's.
+  const fs::path setup_copy = dir / "setup_copy", plain_copy = dir / "plain_copy";
+  fs::create_directories(setup_copy, ec), fs::create_directories(plain_copy, ec);
+  std::ofstream(setup_copy / "unins000.exe") << "x";
+  std::ofstream(setup_copy / exe) << "x", std::ofstream(plain_copy / exe) << "x";
+  const upgrades::update::Asset* by_setup = sdlfe::self_asset_in(r, setup_copy.string());
+  const upgrades::update::Asset* by_plain = sdlfe::self_asset_in(r, plain_copy.string());
+#if defined(_WIN32)
+  const std::string want_setup = "MW3-Rebuild-Setup-9.0.0.exe", want_plain = "MW3-Rebuild-9.0.0-win64.zip";
+#elif defined(__APPLE__)
+  const std::string want_setup = "MW3-Rebuild-9.0.0-mac.dmg", want_plain = want_setup;
 #else
-  const upgrades::update::Asset* usual = sdlfe::self_asset(r);
+  const std::string want_setup = "MW3-Rebuild-9.0.0-x86_64.AppImage", want_plain = want_setup;
 #endif
-  EXPECT(portable && portable->name == "MW3-Rebuild-9.0.0-win64.zip" && usual && usual->name != portable->name);
+  EXPECT(by_setup && by_setup->name == want_setup && by_plain && by_plain->name == want_plain);
+  if (!by_setup || !by_plain) std::printf("  by folder: %s, %s\n", by_setup ? by_setup->name.c_str() : "none", by_plain ? by_plain->name.c_str() : "none");
+  else if (by_setup->name != want_setup || by_plain->name != want_plain) std::printf("  by folder: %s, %s\n", by_setup->name.c_str(), by_plain->name.c_str());
   if (!check::failures) fs::remove_all(dir, ec);
 }
 

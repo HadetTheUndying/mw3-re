@@ -1792,11 +1792,18 @@ with no `unins*.exe` beside it updates from the zip, not the Setup (`sdlfe::port
 `sdlfe::self_asset`, `sdlfe::install_portable`). The zip is unpacked beside the program
 (`.launcher-update`), each file of the package is renamed in over the old one, the old moved aside as
 `<name>.update-old` (a running exe can be renamed on Windows, not overwritten), the launcher itself last; any
-failure puts every file back ("this copy is as it was"). The player's own files in that folder are untouched.
-The next start removes the leftovers (`clear_update_leftovers`). `MW3_UPDATE_PORTABLE=<folder>` for checks.
-Test: `sdl_update_replaces_a_portable_copy_in_place` (replaced with the player's file kept, a blocked file
-undoing everything, a zip without the launcher refused, the leftovers cleared, the zip asked for only by a
-portable copy). Break: the undo skipped: caught (2 checks).
+failure puts every file back ("this copy is as it was"). Only the zip's own files are replaced: the player's
+files and the games' folders beside the launcher (it sits at the family folder's root) are untouched. An aside
+still held (the running exe) is listed in `.launcher-update-old.txt`, and the next start removes only the
+listed files, each inside the copy with an aside's name (`clear_update_leftovers`; no walk of the folder, so a
+game's own files are never looked at). `MW3_UPDATE_PORTABLE=<folder>` for checks; `portable_copy_in` and
+`self_asset_in` ask the same of a given folder.
+Test: `sdl_update_replaces_a_portable_copy_in_place` (replaced with the player's file and a game's folder
+kept, a blocked file undoing everything, a zip without the launcher refused, only the listed leftovers
+cleared (not a game's aside-named file, not a listed path outside the copy), the zip asked for only by a
+portable copy, and by folder: unins000.exe beside the program picks the Setup on Windows, none the zip, the
+platform's file elsewhere). Breaks: the undo skipped: caught (2 checks); the folder walk back, the outside
+guard dropped: caught (1 check each); a portable_copy_in that ignores unins (Mac: always portable): caught.
 
 **Checks** (`tools/windows/check_install.ps1`): after each Setup run, what is registered in which hive and
 where, the uninstaller, the shortcuts, the earlier registration's fate (gone, or MechWarrior 3 alone kept with

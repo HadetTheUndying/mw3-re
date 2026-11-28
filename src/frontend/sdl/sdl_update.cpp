@@ -521,6 +521,7 @@ bool start_detached(const std::string& program) {
 namespace {
 constexpr const char* kAside = ".update-old";             // a portable copy's file replaced, until it can go
 constexpr const char* kPortableStaging = ".launcher-update";  // the zip unpacked inside the copy (sdl_games marks it)
+constexpr const char* kAsideList = ".launcher-update-old.txt";  // the asides still held, removed at the next start
 #if defined(_WIN32)
 constexpr const char* kLauncherExe = "mw3launcher.exe";
 #else
@@ -537,12 +538,27 @@ bool ends_with_lower(std::string s, const std::string& end) {
   for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
 }
+
+// The asides an update could not remove (a running program's own file), one path per line relative to the copy.
+std::vector<std::string> read_aside_list(const fs::path& base) {
+  std::vector<std::string> out;
+  std::ifstream in(base / kAsideList, std::ios::binary);
+  for (std::string line; std::getline(in, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty()) out.push_back(line);
+  }
+  return out;
+}
+void write_aside_list(const fs::path& base, const std::vector<std::string>& list) {
+  std::error_code ec;
+  if (list.empty()) return void(fs::remove(base / kAsideList, ec));
+  std::ofstream out(base / kAsideList, std::ios::binary | std::ios::trunc);
+  for (const std::string& l : list) out << l << '\n';
+}
 }  // namespace
 
-bool portable_copy() {
-  if (const char* d = std::getenv("MW3_UPDATE_PORTABLE"); d && *d) return true;
+bool portable_copy_in(const std::string& dir) {
 #if defined(_WIN32)
-  const std::string dir = portable_dir();
   if (dir.empty()) return false;
   std::error_code ec;
   for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(dir), ec)) {
@@ -552,8 +568,19 @@ bool portable_copy() {
   }
   return true;
 #else
+  (void)dir;
   return false;
 #endif
+}
+
+bool portable_copy() {
+  if (const char* d = std::getenv("MW3_UPDATE_PORTABLE"); d && *d) return true;
+  return portable_copy_in(portable_dir());
+}
+
+const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r, const std::string& dir) {
+  namespace u = upgrades::update;
+  return portable_copy_in(dir) ? u::portable_zip(r) : u::platform_asset(r, u::this_platform());
 }
 
 const upgrades::update::Asset* self_asset(const upgrades::update::Release& r) {
@@ -625,9 +652,14 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
     }
     done.push_back(s);
   }
-  size_t left = 0;
+  // Only what this update set aside is removed, now or at the next start (the list): the launcher may sit at the family
+  // folder's root, beside the games' folders, and nothing else there is its to remove.
+  std::vector<std::string> held = read_aside_list(base);
   for (const Step& s : done)
-    if (s.had && (fs::remove(s.aside, ec), fs::exists(fs::symlink_status(s.aside, ec)))) ++left;
+    if (s.had && (fs::remove(s.aside, ec), fs::exists(fs::symlink_status(s.aside, ec))))
+      held.push_back(s.aside.lexically_relative(base).generic_u8string());
+  const size_t left = held.size();
+  write_aside_list(base, held);
   games::clear_staged(staged.string());
   std::printf("mw3: launcher: update: %zu files put in place, %zu old ones left for the next start\n", done.size(), left);
   in.ok = true;
@@ -641,15 +673,20 @@ void clear_update_leftovers() {
   if (!portable_copy()) return;
   const fs::path base = fs::u8path(portable_dir());
   std::error_code ec;
-  std::vector<fs::path> old;
-  for (fs::recursive_directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
-    const std::string n = it->path().filename().u8string();
-    if (n == kPortableStaging) it.disable_recursion_pending();
-    else if (it->is_regular_file(ec) && n.find(kAside) != std::string::npos) old.push_back(it->path());
+  // Only the files the last update listed (never a walk of the folder: the games' folders may be beside it), each a
+  // path inside the copy whose name is an aside's.
+  size_t removed = 0;
+  std::vector<std::string> still;
+  for (const std::string& line : read_aside_list(base)) {
+    const fs::path rel = fs::u8path(line).lexically_normal();
+    const bool ours = !rel.empty() && rel.is_relative() && *rel.begin() != ".." && rel.filename().u8string().find(kAside) != std::string::npos;
+    if (!ours || !fs::is_regular_file(fs::symlink_status(base / rel, ec))) continue;
+    if (fs::remove(base / rel, ec)) ++removed;
+    else still.push_back(line);  // still held: tried again at the next start
   }
-  for (const fs::path& p : old) fs::remove(p, ec);
+  write_aside_list(base, still);
   games::clear_staged((base / kPortableStaging).string());
-  if (!old.empty()) std::printf("mw3: launcher: update: %zu files the last update replaced, removed\n", old.size());
+  if (removed) std::printf("mw3: launcher: update: %zu files the last update replaced, removed\n", removed);
 }
 
 Installed install_update(const std::string& download) {

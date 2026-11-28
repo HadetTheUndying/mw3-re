@@ -106,8 +106,12 @@ Installed install_update(const std::string& download);
 // beside it, so no Setup of its own. It updates from the release's zip, in place (install_update of a .zip).
 // MW3_UPDATE_PORTABLE=<folder> (checks, any system): that folder taken as such a copy.
 bool portable_copy();
+// The same asked of a given folder (the running program's, in portable_copy): on Windows a folder with no unins*.exe.
+bool portable_copy_in(const std::string& dir);
 // The release's file this copy updates from: a portable copy's zip, else the platform's (platform_asset).
 const upgrades::update::Asset* self_asset(const upgrades::update::Release& r);
+// The same for a copy in dir, MW3_UPDATE_PORTABLE aside (checks).
+const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r, const std::string& dir);
 // A portable copy's files replaced from a checked zip: each one there moved aside (*.update-old: Windows lets a running
 // program be renamed, never deleted), the new one moved in, everything undone on any failure. The launcher is started
 // again from the same place; what the old files left is removed at the next start (clear_update_leftovers).
