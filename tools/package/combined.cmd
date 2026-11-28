@@ -1,7 +1,8 @@
 @echo off
 rem The launcher's package on Windows (DEPLOY.md): from a vX.Y.Z tag on the hub's main, built in a clean worktree
 rem of its own; then, in build-pkg\dist\windows\:
-rem   MW3-Rebuild-Setup-<v>.exe and MW3-Rebuild-<v>-win64.zip   the launcher (the updater takes the Setup); it
+rem   BattleTech-Launcher-Setup-<v>.exe and BattleTech-Launcher-<v>-win64.zip (and MW3-Rebuild-* copies for older
+rem   launchers)                                                  the launcher (the updater takes the Setup); it
 rem                                                              downloads each game (docs\launcher.md, Games on
 rem                                                              demand). Each game's package is built in its repo.
 rem and their SHA256SUMS (tools\package\sums.py; again over every platform's files once collected).
@@ -34,13 +35,10 @@ call tools\windows\package.cmd || (popd & exit /b 1)
 popd
 copy /y "%DIR%\build-win\dist\BattleTech-Launcher-Setup-*.exe" "%OUT%\" >nul || exit /b 1
 copy /y "%DIR%\build-win\dist\BattleTech-Launcher-*-win64.zip" "%OUT%\" >nul || exit /b 1
-rem 2.3.0 only: MW3-Rebuild-* copies of the same files, the names 2.2.0's updater looks for (docs/release.md).
-setlocal EnableDelayedExpansion
-for %%f in ("%OUT%\BattleTech-Launcher-*") do (
-  set "n=%%~nxf"
-  copy /y "%%f" "%OUT%\MW3-Rebuild-!n:BattleTech-Launcher-=!" >nul || exit /b 1
-)
-endlocal
+rem MW3-Rebuild-* byte copies of the same files, the names 2.2.0 and older (and MW3 alone 1.8.x's launcher) take
+rem (tools\package\old_names.txt; DEPLOY.md, What a player downloads); checked once SHA256SUMS lists them.
+python -I tools\package\old_names.py "%OUT%" || exit /b 1
 python tools\package\sums.py "%OUT%" || exit /b 1
+python -I tools\package\old_names.py --check "%OUT%" || exit /b 1
 dir /b "%OUT%"
 exit /b 0

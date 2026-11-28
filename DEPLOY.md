@@ -59,9 +59,21 @@ The launcher, from mw3-re's Releases:
 
 | Platform | The launcher (the one updates take) |
 |---|---|
-| Windows | `MW3-Rebuild-Setup-<v>.exe` (or `MW3-Rebuild-<v>-win64.zip`) |
-| Mac | `MW3-Rebuild-<v>-mac.dmg` |
-| Linux | `MW3-Rebuild-<v>-x86_64.AppImage` |
+| Windows | `BattleTech-Launcher-Setup-v<v>.exe` (or `BattleTech-Launcher-v<v>-win64.zip`) |
+| Mac | `BattleTech-Launcher-v<v>-mac.dmg` |
+| Linux | `BattleTech-Launcher-v<v>-x86_64.AppImage` |
+
+The launcher was `MW3-Rebuild-*` up to 2.2.0. Launchers up to 2.2.0, and the
+launcher inside MechWarrior 3 alone 1.8.x, take only an
+`MW3-Rebuild-Setup-*.exe`, `MW3-Rebuild-*-mac.dmg` or
+`MW3-Rebuild-*-x86_64.AppImage`. So each release from 2.3.0 also carries
+byte copies of its files under the old names: `tools/package/old_names.txt`
+lists them (`BattleTech-Launcher- MW3-Rebuild-`), `old_names.py` (mech3-re's,
+unchanged) makes the copies before `sums.py`, and `old_names.py --check`
+after it fails the build unless every new name has its same-bytes old copy,
+both in SHA256SUMS (combined.sh and combined.cmd run all three). 2.3.0 asks
+for `BattleTech-Launcher-*` first and `MW3-Rebuild-*` second. The line goes
+when the download counts show the old names are no longer fetched.
 
 - **The launcher downloads each game** from that game's own release when the
   player installs it (docs/launcher.md, Games on demand), into a folder of
@@ -84,10 +96,10 @@ The launcher's own update (src/upgrades/update, src/frontend/sdl/sdl_update.cpp)
 1. Asks GitHub for the releases of **mw3-re** and then **mech3-re** (`curl`,
    HTTPS only), and the mirror's copy of each. One not answering is fine.
 2. Takes the highest bare `vX.Y.Z` tag that is not a draft or a prerelease
-   **and carries this platform's launcher package** (`MW3-Rebuild-...`). A
-   game's own release (mech3-re's MW3 alone, any `pm-v` or `mw1-v` tag) is
-   never taken. So no game repo's release may carry an `MW3-Rebuild-...`
-   asset.
+   **and carries this platform's launcher package** (`BattleTech-Launcher-...`,
+   or `MW3-Rebuild-...` before 2.3.0). A game's own release (mech3-re's MW3
+   alone, any `pm-v` or `mw1-v` tag) is never taken. So no game repo's
+   release may carry a `BattleTech-Launcher-...` or `MW3-Rebuild-...` asset.
 3. If it's newer than its own version, shows the release's notes and offers
    DOWNLOAD AND INSTALL.
 4. Downloads the package and the release's `SHA256SUMS`, and installs only if
@@ -142,13 +154,16 @@ Releases are cut by the lead session when the project owner clears them.
    game file, no local path or user name, and no version ending in `-dirty`.
    If a platform fails, fix it on main, move the local tag, and rebuild every
    platform from the new tag. The tag is pushed only once all three build.
-5. **Gather, sum and sign:** the four files in one folder, each checked
+5. **Gather, sum and sign:** the eight files in one folder (the four
+   `BattleTech-Launcher-*` and their `MW3-Rebuild-*` copies), each checked
    against its platform's `SHA256SUMS`, then
    `MW3_SIGNING_KEY=<key file> python3 -I tools/package/sums.py <folder>`
-   writes the release's `SHA256SUMS` and `SHA256SUMS.sig`. Without the
+   writes the release's `SHA256SUMS` and `SHA256SUMS.sig`, and
+   `python3 -I tools/package/old_names.py --check <folder>` confirms every
+   copy and its line. Without the
    variable it writes no `.sig`, and only GitHub's copy of the release
    installs.
-6. **Push the tag and publish** the `vX.Y.Z` release on mw3-re with the four
+6. **Push the tag and publish** the `vX.Y.Z` release on mw3-re with the eight
    files, `SHA256SUMS` and `SHA256SUMS.sig`, not a draft or a prerelease.
 7. **Check it live:** download every asset again and check its checksum, then
    run the previous release's launcher, press its update, and confirm it
@@ -218,7 +233,8 @@ approve.
   launcher nor a game is installed without its line, and a home other than
   GitHub is trusted only through the signature.
 - The signing key never goes in a repo, a package or a log.
-- The launcher package's file names are fixed (`MW3-Rebuild-...`), and only
+- The launcher package's file names are fixed (`BattleTech-Launcher-...`,
+  with the `MW3-Rebuild-...` copies while old launchers fetch them), and only
   the hub's releases carry them.
 - `catalog/games.json` stays on the hub's main (released launchers fetch it
   from there), its revision above the built-in one's when it should be used.

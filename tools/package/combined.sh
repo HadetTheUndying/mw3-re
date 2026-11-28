@@ -1,7 +1,8 @@
 #!/bin/bash
 # The launcher's package for this platform (DEPLOY.md): from a vX.Y.Z tag on the hub's main, built in a clean
 # worktree of its own, into build-pkg/dist/<platform>/:
-#   MW3-Rebuild-<v>-mac.dmg / -x86_64.AppImage   the launcher (what the launcher's updater takes); it downloads
+#   BattleTech-Launcher-<v>-mac.dmg / -x86_64.AppImage (and MW3-Rebuild-* copies for older launchers)   the
+#                                               launcher (what the launcher's updater takes); it downloads
 #                                               each game from the game's own release (docs/launcher.md, Games on
 #                                               demand). Each game's package is built in the game's repo.
 # Then tools/package/sums.py writes their SHA256SUMS (and again over every platform's files once collected).
@@ -51,7 +52,9 @@ else
   (cd "$dir" && tools/linux/make-appimage.sh "${EXTRA[@]}")
   cp "$dir"/build-linux-pkg/dist/BattleTech-Launcher-*-x86_64.AppImage "$OUT/"
 fi
-# 2.3.0 only: MW3-Rebuild-* copies of the same files, the names 2.2.0's updater looks for (docs/release.md).
-for f in "$OUT"/BattleTech-Launcher-*; do cp "$f" "$OUT/MW3-Rebuild-${f##*/BattleTech-Launcher-}"; done
+# MW3-Rebuild-* byte copies of the same files, the names 2.2.0 and older (and MW3 alone 1.8.x's launcher) take
+# (tools/package/old_names.txt; DEPLOY.md, What a player downloads); checked once SHA256SUMS lists them.
+python3 -I tools/package/old_names.py "$OUT"
 python3 -I tools/package/sums.py "$OUT"
+python3 -I tools/package/old_names.py --check "$OUT"
 ls -l "$OUT"
