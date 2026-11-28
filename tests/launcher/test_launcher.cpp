@@ -1114,6 +1114,49 @@ TEST(sdl_program_launcher_sets_a_kit_game_up) {
     if (!check::failures) fs::remove_all(d, ec);
 }
 
+// A game uninstalled from its page (2026-11-28, from a playtest): MechWarrior 3 installed by the launcher, its page's
+// UNINSTALL. The page then says it is not installed and offers its DOWNLOAD; GAME FILES shows the files still there,
+// with no CHANGE: that asked a program no longer here ("MechWarrior 3 is not installed here.").
+TEST(sdl_program_launcher_page_after_an_uninstall) {
+  namespace fs = std::filesystem;
+  const std::string dir = std::string(MW3_TEST_TMP) + "/launcher_uninstalled";
+#if defined(__APPLE__)
+  const std::string tail = "-mac.dmg";
+#else
+  const std::string tail = "-x86_64.AppImage";
+#endif
+  const auto lay = [&](const std::string& d) {
+    fs::create_directories(d + "/games/mw3"), fs::create_directories(d + "/api"), fs::create_directories(d + "/wd/music");
+    std::ofstream(d + "/wd/music/track02.wav") << "x";
+    std::ofstream(d + "/games/mw3/mw3") << "#!/bin/sh\n" << kAsksAsMw3 << "exit 0\n" << kVersionLine;
+    fs::permissions(d + "/games/mw3/mw3", fs::perms::owner_all);
+    std::ofstream(d + "/games/mw3/rebuild-game.txt") << "# x\ngame=mw3\ntag=v1.8.1\nfile=x\nsha256=x\nfrom=github\n";
+    std::ofstream(d + "/games/rebuild-games.txt") << "# x\n";
+    for (const char* repo : {"mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(d + "/api/" + repo + ".json") << "[]";
+    std::ofstream(d + "/api/mech3-re.json") << "[{\"tag_name\": \"v1.8.2\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", "
+                                             << "\"assets\": [{\"name\": \"MW3-alone-v1.8.2" << tail << "\", \"size\": 1000, \"browser_download_url\": \"file://" << d
+                                             << "/x\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file://" << d << "/s\"}]}]";
+    fs::create_directories(d + "/wd/install");  // its game files, kept by the uninstall
+    std::ofstream(d + "/wd/mw3.cfg") << "install=" << d << "/wd/install\n";
+  };
+  // Its card's gear (after PLAY and UPDATE), the page's UNINSTALL (after GAME FILES), the confirm's UNINSTALL.
+  const LauncherRun r = run_launcher_with("launcher_uninstalled", "exit 0", nullptr,
+                                          {{"MW3_GAME_BIN", ""}, {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"},
+                                           {"MW3_LAUNCHER_FRAMES", "400"}, {"MW3_LAUNCHER_NAV_LATE", "1"},
+                                           {"MW3_LAUNCHER_NAV", "next,next,next,press,next,next,press,next,press"}},
+                                          lay, false);
+  const size_t gone = r.log.find("MechWarrior 3 was uninstalled.");
+  const size_t after = r.log.find("screen game: ", gone == std::string::npos ? r.log.size() : gone);
+  const std::string page = after == std::string::npos ? std::string() : r.log.substr(after, r.log.find('\n', after) - after);
+  std::printf("uninstalled: %s\n", page.c_str());
+  EXPECT(r.exited && has(r.log, "screen game: GAME FILES, UNINSTALL, LINK A COPY ALREADY INSTALLED,"));  // installed: CHANGE there
+  EXPECT(page == "screen game: DOWNLOAD, LINK A COPY ALREADY INSTALLED, INSTALL FROM A DOWNLOADED FILE, BACK, SETTINGS, WHAT'S NEW");
+  EXPECT(!has(r.log, "is not installed here"));
+  std::error_code ec;
+  if (!check::failures) fs::remove_all(dir, ec);
+}
+
 // A status the launcher could not have is never an older program (mech1-remake-re #2, 2026-11-26: Remake 1.1.3 was
 // told it was older than launcher 1.7.0). MECHWARRIOR 1 pressed with the Remake's stand-in: one without our version
 // beside the launcher (never run), one too slow for the ask (MW3_STATUS_SECONDS), one slow only the first time (PLAY's

@@ -1107,9 +1107,10 @@ std::vector<UiLine> Launcher::page_notes_lines(int i) {
 }
 
 // A game's GAME FILES (2026-11-24: on its page; before, a button for whichever game was last clicked): the player's own
-// copy of the original picked or refreshed. A game whose program does that itself has none here (PLAY asks).
+// copy of the original picked or refreshed. A game whose program does that itself has none here (PLAY asks); none for
+// one not installed either: its program sets them up (2026-11-28: CHANGE after an UNINSTALL said "not installed here").
 bool Launcher::can_open_files(int i) const {
-  if (i == 0) return true;
+  if (i == 0) return !games_on_ || !o_.game_bin.empty();
   if (i == 1) return !o_.pm_bin.empty();
   return kit_serves(i);  // MechWarrior 1 Remake's too, once it serves its setup (b5)
 }
@@ -1129,7 +1130,8 @@ void Launcher::open_files(int i) {
   layout();
 }
 
-// The page's GAME FILES row: what is in use and where; none for a game not here that says nothing of its files.
+// The page's GAME FILES row: what is in use and where; none for a game not here that says nothing of its files. Not
+// installed: the files still here shown (an UNINSTALL keeps them), without CHANGE, else no row.
 UiPanel Launcher::files_row(int i) {
   UiPanel p;
   auto is = [&](const std::string& text, const std::string& path) { p.lines = {{text, ""}, {path, ""}}; };
@@ -1147,8 +1149,8 @@ UiPanel Launcher::files_row(int i) {
   };
   if (i == 0) {
     if (install_.ok) is(lacks(data("MechWarrior 3", install_.version), lacks_music_, "movies", lacks_movies_), install_.dir);
-    else is(none, asks_of(0));
-  } else if (i == 1 && can_open_files(1)) {
+    else if (can_open_files(0)) is(none, asks_of(0));
+  } else if (i == 1 && (can_open_files(1) || !pm_dir_.empty())) {
     if (!pm_dir_.empty()) is(lacks(data("Pirate's Moon", pm_data_), pm_lacks_music_, "sounds", pm_lacks_sounds_), pm_dir_);
     else is(none, asks_of(1));
   } else if (i == 2 && mw1_remake_) {  // its MechWarrior (1989): through its setup (b5); an older Remake's mw1_game=
