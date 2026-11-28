@@ -358,7 +358,11 @@ try {
           [IO.File]::WriteAllText((Join-Path $w 'src\BattleTech\update-marker.txt'), 'from 9.0.0', $Utf8)
           $name = 'BattleTech-Launcher-9.0.0-win64.zip'
           $ErrorActionPreference = 'Continue'; & tar -a -c -f (Join-Path $w "pkg\$name") -C (Join-Path $w 'src') BattleTech 2>&1 | Out-Null; $ErrorActionPreference = 'Stop'
-          $fx = Update-Fixture $w 'v9.0.0' @($name)
+          # A release has its Setup too (a release counts only with the platform's file, platform_asset): a stand-in,
+          # not a program, so a copy that took it instead of the zip fails the checks below.
+          $setup = 'BattleTech-Launcher-Setup-9.0.0.exe'
+          [IO.File]::WriteAllText((Join-Path $w "pkg\$setup"), 'not a program', $Utf8)
+          $fx = Update-Fixture $w 'v9.0.0' @($name, $setup)
           $exe = Join-Path $copy 'mw3launcher.exe'
           $list = Join-Path $copy '.launcher-update-old.txt'
           # The breaks: before the update, the checks of its result fail.
