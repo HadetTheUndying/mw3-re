@@ -19,7 +19,8 @@ param(
   [string]$Mw3Setup,
   [string]$Mw3AppId = 'B7E5F003-1A2B-4C3D-8E4F-5A6B7C8D9E03',
   [string]$Mw3Dir,
-  [string]$Iscc = 'iscc'
+  [string]$Iscc = 'iscc',
+  [string]$AloneIss  # MechWarrior 3 alone 1.8.2's installer.iss, where the checkout has no v1.8.2 tag (mech3-re's)
 )
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -98,7 +99,8 @@ function From-Git([string]$ref, [string]$to) {
   ($text -join "`r`n").Replace($RealShared, $TS) | Set-Content -LiteralPath $to -Encoding UTF8
 }
 From-Git 'cf38b1c2a' (Join-Path $Iss 'old-launcher.iss')
-From-Git 'v1.8.2' (Join-Path $Iss 'alone.iss')
+if ($AloneIss) { (Get-Content -Raw -LiteralPath $AloneIss).Replace($RealShared, $TS) | Set-Content -LiteralPath (Join-Path $Iss 'alone.iss') -Encoding UTF8 }
+else { From-Git 'v1.8.2' (Join-Path $Iss 'alone.iss') }
 
 # Package folders: the new one as built; the old launcher's (the same files: a real program for --version);
 # 1.2.4's shape (the games beside it); MechWarrior 3 alone's (mw3.exe and its launcher, no mw3pm.exe).
