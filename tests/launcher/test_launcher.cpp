@@ -3835,6 +3835,7 @@ TEST(launcher_settings_clamp_and_fall_back) {
   st::reset();
 }
 
+#if !defined(_WIN32)  // the program runner (posix_spawn)
 // The program reads the player's file from its data folder at the start: vsync off and 30 frames a second, a value
 // clamped, an address ignored; the log says each.
 TEST(sdl_program_launcher_reads_its_settings) {
@@ -3851,6 +3852,7 @@ TEST(sdl_program_launcher_reads_its_settings) {
   EXPECT(has(r.log, "paced by a timed sleep to 30 a second"));
   if (!r.exited) std::printf("%s\n", r.log.c_str());
 }
+#endif
 
 // WHAT'S NEW (2.2.0, docs/launcher.md, A game's page): the versions the page shows. One a tag over both homes (the
 // first with words), a game's own tags only, no drafts or prereleases, newest first; with an update waiting, every
