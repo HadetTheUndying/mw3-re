@@ -560,6 +560,7 @@ class Launcher {
   }
   void kit_refresh(int i);
   void run_kit(int i, bool set_up = false);
+  void kit_unreadable(int i);
   // The setup of one that serves it (rekit/sdl/setup_serve.h), on the find screens as MW3's: its words, its search, its
   // look at a pick, its install; the recipe is the game's (2026-11-24).
   bool kit_set_up(int i) const;  // its game files are ready, and its setup has been through
@@ -2133,6 +2134,7 @@ void Launcher::asks_collect(bool lay) {
       status_.clear();
     }
     if (a->ok && play && screen_ == kMain && !work_) activate(play);
+    if (!a->ok && play == kKitPlay + i && screen_ == kMain && !work_) kit_unreadable(i);
     layout();
   }
 }
@@ -2229,6 +2231,9 @@ bool Launcher::kit_set_up(int i) const {
 void Launcher::run_kit(int i, bool set_up) {
   const std::string bin = game_bin(i), name = upgrades::update::game_info(upgrades::update::game_at(i)).name;
   if (bin.empty() || work_) return;
+  // Its status unknown (2026-11-28: Revenge started while its status could not be read): asked again, PLAY pressed
+  // again once it answers; still unread, its setup is offered (kit_unreadable), never a plain start.
+  if (!set_up && !kit_known_[i]) return not_answered(i, kKitPlay + i);
   if (!set_up && kit_serves(i) && !kit_set_up(i)) return open_kit_files(i, true);
   if (running(i)) return;
   const char* args[] = {bin.c_str(), nullptr};
@@ -2252,6 +2257,18 @@ void Launcher::track(int i, SDL_Process* p, const std::string& name, bool kit) {
   if (!kit) return;
   allow_foreground(p);  // FIX (A), W4 as start_game's: the launcher stays up, so the game is let to the front
   status_ = name + " is running.", status_good_ = true;
+}
+
+// A kit game's PLAY whose status could not be read again either: its own setup on the launcher's screens (its files
+// found or picked, then played), or why on the status line when it describes none; never started as if ready.
+void Launcher::kit_unreadable(int i) {
+  const std::string name = asked_name(i), why = kit_why_[i];
+  std::printf("mw3: launcher: games: %s: its status could not be read again (%s): its setup offered, not started\n",
+              upgrades::update::game_info(upgrades::update::game_at(i)).key, why.c_str());
+  open_kit_files(i, true);
+  if (screen_ == kSetupScreen) return;
+  status_ = name + " was not started: its status could not be read (see mw3launcher.log).", status_good_ = false;
+  layout();
 }
 
 void Launcher::open_kit_files(int i, bool play) {

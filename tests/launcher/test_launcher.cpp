@@ -1114,6 +1114,63 @@ TEST(sdl_program_launcher_sets_a_kit_game_up) {
     if (!check::failures) fs::remove_all(d, ec);
 }
 
+// A kit game whose status cannot be read is never started as if ready (2026-11-28, launcher item 2: Revenge 1.0.2 was
+// started while its status read "',' or '}' expected at 218"). The stand-in's status cut short after first_run, as
+// that one came: always (PLAY asks again, then offers its setup on the launcher's screens, nothing started), and only
+// at the start (PLAY's ask reads it, and the game starts).
+TEST(sdl_program_launcher_never_plays_an_unread_status) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  auto stand_in = [](const std::string& root) {
+    std::error_code err;
+    fs::remove_all(root, err);
+    fs::create_directories(root + "/api"), fs::create_directories(root + "/games");
+    for (const char* repo : {"mech3-re", "mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(root + "/api/" + repo + ".json") << "[]";
+    std::ofstream sh(root + "/chi");
+    sh << "#!/bin/sh\nR='" << root << "'\necho \"$*\" >> \"$R/asked\"\n"
+       << "case \"$1 $2\" in\n"
+          "'--status ') S='{\"kit\": 1, \"game\": \"inception\", \"version\": \"0.2.0\", \"files\": {\"state\": \"ready\"}, \"first_run\": {\"pending\": []}'\n"
+          "  if [ -f \"$R/cut\" ]; then printf '%s, \"needs\": [], \"se' \"$S\"; [ -f \"$R/once\" ] && rm -f \"$R/cut\"\n"
+          "  else echo \"$S, \\\"needs\\\": [], \\\"note\\\": \\\"\\\", \\\"setup\\\": 1}\"; fi;;\n"
+          "'--setup --describe') echo '{\"done\": true, \"ok\": true, \"title\": \"T\", \"pick_words\": \"a download\", \"find_sub\": "
+          "\"A download (.zip)\", \"find_words\": \"Show us your own copy.\"}';;\n"
+          "'--setup --search') echo '{\"done\": true, \"ok\": true}';;\n"
+          "*) echo \"plain $#\" >> \"$R/started\";;\nesac\nexit 0\n";
+    sh.close();
+    fs::permissions(root + "/chi", fs::perms::owner_all);
+  };
+  auto read = [](const std::string& f) {
+    std::ifstream in(f);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  std::string dirs[2];
+  for (int once = 0; once < 2; ++once) {
+    const std::string root = dirs[once] = std::string(MW3_TEST_TMP) + "/launcher_unread" + std::to_string(once);
+    stand_in(root);
+    std::ofstream(root + "/cut") << "x";
+    if (once) std::ofstream(root + "/once") << "x";
+    const LauncherRun r = run_launcher_with(("launcher_unread_run" + std::to_string(once)).c_str(), "exit 0", nullptr,
+                                            {{"MW3_GAMES_API", "file://" + root + "/api/{repo}.json"}, {"MW3_GAMES_DIR", root + "/games"},
+                                             {"MW3_CHI_BIN", root + "/chi"}, {"MW3_LAUNCHER_FRAMES", "400"}, {"MW3_LAUNCHER_NAV", "next,next,next,press"}},
+                                            [](const std::string& d) { fs::create_directories(d + "/wd/music"), std::ofstream(d + "/wd/music/track02.wav") << "x"; },
+                                            false);
+    const std::string started = read(root + "/started"), asked = read(root + "/asked");
+    std::printf("unread status (%s): started \"%s\", asked %d times\n", once ? "at the start only" : "always", started.c_str(),
+                static_cast<int>(std::count(asked.begin(), asked.end(), '\n')));
+    EXPECT(r.exited && has(r.log, "games: chi: status no answer (its status could not be read"));
+    EXPECT(has(r.log, "games: chi: status asked on its own thread"));  // PLAY asked again
+    if (once) {
+      EXPECT(has(r.log, "games: chi: status ready") && started == "plain 0\n");
+    } else {
+      EXPECT(started.empty() && has(r.log, "games: chi: its status could not be read again"));
+      EXPECT(has(r.log, "screen find: FIND THE GAME, PICK A FILE, PICK A FOLDER, BACK"));  // its setup offered instead
+    }
+  }
+  for (const std::string& d : dirs)
+    if (!check::failures) fs::remove_all(d, ec);
+}
+
 // A game uninstalled from its page (2026-11-28, from a playtest): MechWarrior 3 installed by the launcher, its page's
 // UNINSTALL. The page then says it is not installed and offers its DOWNLOAD; GAME FILES shows the files still there,
 // with no CHANGE: that asked a program no longer here ("MechWarrior 3 is not installed here.").
@@ -2476,6 +2533,35 @@ TEST(sdl_update_helpers_start_quietly_with_their_exit_code) {
   std::printf("  exit code %d\n", code);
   EXPECT(code == 3);
   SDL_DestroyProcess(p);
+}
+
+// A child's whole output read back (2026-11-28, launcher item 2): a status of 257 to 1023 bytes printed at once lost
+// its end on Windows, read 256 bytes at a time through SDL's read-ahead (sdl_update.cpp kPipeRead), and Revenge's
+// 334-byte status could not be read. Here 334, 700 and 5000 bytes, each written at once, then the process ends.
+TEST(sdl_update_reads_a_programs_whole_output) {
+  namespace fs = std::filesystem;
+  const std::string dir = std::string(MW3_TEST_TMP) + "/whole_output";
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  for (const size_t size : {size_t{334}, size_t{700}, size_t{5000}}) {
+    std::string text = "{\"kit\": 1";
+    while (text.size() + 1 < size) text += 'x';
+    text += '}';
+    const std::string file = dir + "/out" + std::to_string(size) + ".txt";
+    std::ofstream(file, std::ios::binary) << text;
+#if defined(_WIN32)
+    const char* comspec = std::getenv("ComSpec");
+    const std::vector<std::string> args = {comspec ? comspec : "C:\\Windows\\System32\\cmd.exe", "/c", "type", fs::path(file).make_preferred().string()};
+#else
+    const std::vector<std::string> args = {"/bin/cat", file};
+#endif
+    std::string said;
+    sdlfe::Ran ran = sdlfe::Ran::kEnded;
+    const int code = sdlfe::run_program(args, 20, &said, &ran, false);
+    std::printf("  %zu bytes printed, %zu read (exit %d)\n", text.size(), said.size(), code);
+    EXPECT(code == 0 && said == text);
+  }
+  if (!check::failures) fs::remove_all(dir, ec);
 }
 
 TEST(sdl_update_fetch_by_curl) {

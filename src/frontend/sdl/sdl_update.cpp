@@ -37,6 +37,11 @@ namespace fs = std::filesystem;
 namespace sdlfe {
 namespace {
 
+// A child's output read at least SDL's 1024-byte read-ahead at a time. A smaller read on Windows goes through it, and
+// SDL 3.4.20 (SDL_iostream.c, windows_file_read's FIXME) drops what the read-ahead still held when the pipe then has
+// nothing more: Revenge's 334-byte status came back as its first 256, unreadable (2026-11-28, docs/launcher.md).
+constexpr size_t kPipeRead = 4096;
+
 // A name part no other run of ours picks: the clock's nanoseconds and a count (SDL's ticks are 0 before its init).
 std::string unique_part() {
   static std::atomic<int> n{0};  // asked from several threads at once: two once had one name, and each other's answer
@@ -147,7 +152,7 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
   const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds + 5) * 1000;
   SDL_IOStream* io = SDL_GetProcessOutput(p);
   while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !g_stop_asking) {
-    char buf[256];
+    char buf[kPipeRead];
     if (io) {
       const size_t n = SDL_ReadIO(io, buf, sizeof buf);
       said.append(buf, n);
@@ -164,7 +169,7 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
     return *error = g_stop_asking ? "stopped: the launcher is closing" : "the server did not answer in time", false;
   }
   if (io)
-    for (char buf[256]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said.append(buf, n);
+    for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said.append(buf, n);
   SDL_DestroyProcess(p);
   {
     std::ifstream f(body, std::ios::binary);
@@ -227,13 +232,13 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
         return -2;
       }
       if (wait_quiet(p, false, &code)) break;
-      char buf[256];
+      char buf[kPipeRead];
       const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
       said->append(buf, n);
       if (n == 0) SDL_Delay(50);
     }
     if (io)
-      for (char buf[256]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
+      for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
     SDL_DestroyProcess(p);
     return code;
   };
@@ -455,7 +460,7 @@ int run_tool(const std::vector<std::string>& args, int seconds, std::string* sai
   SDL_IOStream* io = SDL_GetProcessOutput(p);
   const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds) * 1000;
   while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !(quits && g_stop_asking)) {
-    char buf[256];
+    char buf[kPipeRead];
     const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
     said->append(buf, n);
     if (n == 0) SDL_Delay(20);
@@ -463,7 +468,7 @@ int run_tool(const std::vector<std::string>& args, int seconds, std::string* sai
   if (!ended) SDL_KillProcess(p, true), wait_quiet(p, true, &code), code = -1;
   if (!ended && ran) *ran = Ran::kTimedOut;
   if (io)
-    for (char buf[256]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
+    for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
   SDL_DestroyProcess(p);
   return code;
 }
