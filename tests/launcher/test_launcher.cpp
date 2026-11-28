@@ -1858,7 +1858,6 @@ TEST(sdl_program_launcher_gets_a_games_original_files) {
                      "'--status ') if [ -f \"$R/files-in\" ]; then ST=ready; else ST=missing; fi\n"
                      "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                      "\"needs\": [], \"setup\": 1}';;\n"
-                     "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                      "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                      "'--setup --look') if [ -f \"$3\" ]; then echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';"
                      " else echo '{\"done\": true, \"ok\": false, \"summary\": \"No such file.\"}'; fi;;\n"
@@ -1986,7 +1985,6 @@ TEST(sdl_program_launcher_installs_what_a_game_needs) {
                              "'--status ') if [ -f \"$R/" + k + "-in\" ]; then ST=ready; else ST=missing; fi\n"
                              "  echo '{\"kit\": 1, \"game\": \"" + k + "\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\", \"where\": \"'\"$R\"'/" + k +
                              "\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1}';;\n"
-                             "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                              "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                              "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy.\", \"into\": \"'\"$R\"'/" + k + "\"}';;\n"
                              "'--setup --install') : > \"$R/" + k + "-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/" + k +
@@ -2136,11 +2134,13 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
       const std::string sh = "#!/bin/sh\nR='" + dir + "'\necho \"" + k + " $*\" >> \"$R/asked\"\ncase \"$1 $2\" in\n"
                              "'--status ') if [ -f \"$R/" + k + "-in\" ]; then ST=ready; else ST=missing; fi\n"
                              "  echo '{\"kit\": 1, \"game\": \"" + k + "\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\", \"where\": \"'\"$R\"'/" + k +
-                             "\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1}';;\n"
+                             "\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": " + (c.shared && k == "btech" ? "2" : "1") + "}';;\n"
+                             // --shared served only where the status says setup 2; elsewhere, as every release before it,
+                             // the unknown verb starts the game (played): the launcher must not ask it
                              + (c.shared && k == "btech"
                                     ? "'--setup --shared') : > \"$R/btech-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/btech\", "
                                       "\"summary\": \"Copied from your other game.\"}';;\n"
-                                    : "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n") +
+                                    : "") +
                              (c.search_hangs && k == "btech" ? "'--setup --search') : > \"$R/searching\"; read -r l; echo \"$l\" > \"$R/told\"; exit 0;;\n" :
                               c.own_copy && k == "btech" ? "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"'\"$R\"'/mycopy\"}';;\n"
                                                          : "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n") +
@@ -2227,7 +2227,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
     const size_t fetched = count(log, "original: btech: its game files are missing: fetched without a press");
     const std::string name = c.name;
     if (name == "installed" || name == "linked") {
-      EXPECT(has(log, "original: not shared: no other game holds these original files") && has(log, "original: no copy of yours found"));
+      EXPECT(has(log, "original: btech: --shared not asked: its setup (1) does not serve it") && has(log, "original: no copy of yours found"));
       EXPECT(fetched == 1 && has(log, "original: btech: getting its original game files (1 sources: 1 original, 0 compact), on its card"));
       EXPECT(has(log, "original: btech: set up at ") && fs::exists(dir + "/btech-in", ec));
       EXPECT(has(log, "card BTECH: CANCEL") || has(log, "card BTECH: GET GAME FILES"));  // the card, not the work screen
@@ -2265,6 +2265,7 @@ TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a
       EXPECT(has(log, "games: btech now btech-v0.1.0 at ") && !has(log, "games: btneed now"));  // INSTALL ANYWAY: the game alone
     }
     EXPECT(!fs::exists(dir + "/played", ec));  // nothing here starts a game
+    if (!c.shared) EXPECT(!has(read(dir + "/asked"), "--setup --shared"));  // a setup 1 game is never asked it
   }
   if (!check::failures) fs::remove_all(base, ec);
 }
@@ -2322,7 +2323,6 @@ TEST(sdl_program_launcher_shows_one_bar_for_a_download) {
                            "'--status ') if [ -f \"$R/files-in\" ]; then ST=ready; else ST=missing; fi\n"
                            "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                            "\"needs\": [], \"setup\": 1}';;\n"
-                           "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                            "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                            "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';;\n"
                            "'--setup --install') echo '{\"done\": false, \"at\": 500000, \"stage\": \"Copying the game files\", \"message\": \"\"}'; sleep 1\n"
@@ -2489,7 +2489,6 @@ TEST(sdl_program_launcher_takes_a_catalog_while_open) {
                      "'--status ') if [ -f \"$R/files-in\" ]; then ST=ready; else ST=missing; fi\n"
                      "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                      "\"needs\": [], \"setup\": 1}';;\n"
-                     "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                      "'--setup --search') echo '{\"done\": true, \"ok\": true, \"path\": \"\"}';;\n"
                      "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';;\n"
                      "'--setup --install') cp '" + base + "/cat3.json' \"$R/served.json\"; cp '" + base + "/cat3.json.sig' \"$R/served.json.sig\"\n"

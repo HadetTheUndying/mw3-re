@@ -1388,7 +1388,30 @@ anything is opened or made (2026-11-11: a package check wants all three programs
 
 The shared setup kit (github.com/telltaleatheist/re-setup-kit, `extern/re-setup-kit`)
 lets each game answer the launcher on its own, so the launcher need not carry
-each game's recipe (DESIGN.md there):
+each game's recipe (DESIGN.md there).
+
+**The rule (2026-11-28): the launcher never sends a game a verb its status
+does not advertise.** A game asked a `--setup` verb its kit does not know
+started as if run on its own, through every release to 2026-11-28 (a WSL run of
+2.3.0 asked the MW1 Remake 1.2.0 `--setup --shared`, and its needs box came
+up). What each verb needs in the game's `--status`, checked against the
+released games' kits:
+
+| verb | needs | released games without it |
+|---|---|---|
+| `--describe`, `--search`, `--look`, `--install [--folder]` | `setup` >= 1 | kit before 88411ce (mech3-re 1.3.6, pm-v1.2.8 and earlier, mw1 1.1.1 and earlier, chi 0.1.0): they say no `setup` |
+| `--copies`, `--add`, `--first-run` | `setup` >= 1 and `play` >= 1 (both came with 78e1a76) | kit 2f0feb1: mech3-re 1.4.0 to 1.5.2, pm-v1.2.9 and 1.2.10 |
+| `--shared [--folder]` | `setup` >= 2 (`kServedShared`, re-setup-kit dev2/served-shared) | every release to 2026-11-28 |
+| `--update` (G3) | `update` >= 1 | every release to 2026-11-28 |
+
+A game too old for a verb gets the older path (its own setup screen, "update it
+to set up its game files", or straight to the download). From re-setup-kit
+dev2/served-shared on, a game answers any `--setup --<verb>` it does not know
+"not a setup this game answers" (exit 2) instead of opening its screen, so a
+later verb fails safe on it; the rule stays for the games released before.
+Checked by `sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a_card`,
+whose stand-ins start their "game" on a verb they do not serve.
+
 - `mw3 --status`: one JSON line on stdout, exit 0, no window and no log; the
   start's own search (mw3.cfg's `install=`, `<write dir>/install`, the
   installer's places) and `check_install`. `files.state` is `ready`,
@@ -2157,13 +2180,18 @@ its progress lines then done). The launcher has no game's file list, so
 the game itself copies another family game's install made from the same
 source, checked file by file: ok, with `where`, means set up and nothing
 downloaded (`original: copied from another game's install at <where>`).
-Not ok ("no other game holds these original files", a copy that failed,
-or an older game's "not a setup this game answers") means the download
-as before (`original: not shared: <why>`). A game whose catalog source
+Not ok ("no other game holds these original files", a copy that failed)
+means the download as before (`original: not shared: <why>`). Asked only
+of a game whose status says `"setup": 2`; any other is not asked
+(`original: <key>: --shared not asked: its setup (1) does not serve it`),
+since a game released before it starts on the verb (The setup kit's
+contract, the rule). A game whose catalog source
 is listed records it in its install (`rebuild-source.txt`), so the next
 game sharing it copies. Today the MechWarrior 1 Remake and MechWarrior 1
 Rebuild list the 1989 source. Checked by the blocked-card test's
-"shared" case (the stand-in copies; no download, no `--look`).
+"shared" case (the stand-in says setup 2 and copies; no download, no
+`--look`); every other case's stand-ins say setup 1 and would start on
+`--shared`, and the test checks they are never asked it.
 
 Then the player's own copy, before any download (2.0.0's rule: each game
 uses your own copy if it finds one): the game's own `--setup --search`

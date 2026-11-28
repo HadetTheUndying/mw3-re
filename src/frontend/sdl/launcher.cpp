@@ -658,6 +658,9 @@ class Launcher {
   // GAME FILES' operations (b3): through the game's served setup when its program answers for its files (the
   // screens stay MechWarrior 3's and Pirate's Moon's own); else the older path, in this program (ends at b6).
   bool files_served() const { return status_for(files_pm_ ? 1 : 0); }
+  // --copies, --add and --first-run came with the status's play (re-setup-kit 78e1a76): a game whose status lacks it
+  // (mech3-re 1.4.0 to 1.5.2, pm-v1.2.9 and 1.2.10) would open its setup screen on them, so it is never asked.
+  bool extras_served() const { return files_served() && kit_status_[files_pm_ ? 1 : 0].play >= rekit::kPlayOptions; }
   std::vector<std::string> served_args(std::vector<std::string> ask, int game = -1);
   void served_work(int kind, const std::string& title, std::vector<std::string> ask, int game = -1);
   bool movies_pending();  // b4: the movies to convert before the game (its status's pending step, or our count)
@@ -1950,11 +1953,13 @@ bool Launcher::get_original(int i) {
   work_->job_key = "original:" + e.key, work_->setup_key = "setup:" + e.key;
   Work* w = work_.get();
   const int search = settings::whole(settings::kSearchSeconds);  // the player's own copy looked for first, as FIND does
-  work_->start("GETTING THE ORIGINAL GAME FILES", [done, bin, sources, more, folder, w, search](const own::ProgressFn& f) {
+  const bool shared = s.setup >= sdlfe::games::kServedShared;  // only a game that says it answers --shared is asked it
+  if (!shared) std::printf("mw3: launcher: original: %s: --shared not asked: its setup (%d) does not serve it\n", e.key.c_str(), s.setup);
+  work_->start("GETTING THE ORIGINAL GAME FILES", [done, bin, sources, more, folder, w, search, shared](const own::ProgressFn& f) {
     const upgrades::update::Game g = done->game;
     const sdlfe::games::Meter m = w->meter();
     *done = sdlfe::games::get_original(bin, sources, more, folder, [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); }, &m,
-                                       search);
+                                       search, shared);
     done->game = g;
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
@@ -3818,7 +3823,7 @@ void Launcher::picked(int what, const std::string& path) {
 void Launcher::add_disc(const std::string& source) {
   if (screen_ != kConfirm) disc_back_ = screen_;  // PICK A FILE on the no-music dialog: where the first pick came from
   disc_music_ = files_pm_ ? pm_lacks_music_ : lacks_music_;
-  if (files_served()) return served_work(Work::kAddDisc, "ADDING FROM YOUR DISC", {"--add", source});
+  if (extras_served()) return served_work(Work::kAddDisc, "ADDING FROM YOUR DISC", {"--add", source});
   older_game(files_pm_ ? 1 : 0);  // b6: only a game that serves its setup adds from its disc
 }
 
@@ -4017,7 +4022,8 @@ bool Launcher::movies_pending() {
 
 void Launcher::convert_movies(std::function<void()> then) {
   after_convert_ = std::move(then);
-  if (status_for(0, install_.dir)) return served_work(Work::kConvert, "CONVERTING THE MOVIES", {"--first-run", "movies"}, 0);  // b4
+  if (status_for(0, install_.dir) && kit_status_[0].play >= rekit::kPlayOptions)  // b4; --first-run: extras_served
+    return served_work(Work::kConvert, "CONVERTING THE MOVIES", {"--first-run", "movies"}, 0);
   std::function<void()> then_now = std::move(after_convert_);  // b6: nothing here converts an older program's movies
   after_convert_ = nullptr;
   if (then_now) then_now();
@@ -4165,7 +4171,7 @@ void Launcher::look_at(const std::string& path) {
 // with what the game would lack with it: the music and the movies (MW3), the music and the full sounds (Pirate's
 // Moon). Music or movies the user folder already holds count for every copy.
 void Launcher::find_copies() {
-  if (files_served()) return find_copies_served();
+  if (extras_served()) return find_copies_served();
   copies_.clear();
 }
 

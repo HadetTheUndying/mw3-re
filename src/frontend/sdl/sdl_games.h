@@ -113,8 +113,12 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
 // happened. Not ok: `words` says why (the launcher's fallback is the usual GAME FILES).
 constexpr const char* kOriginalMark = "rebuild-original-download.txt";
 std::string originals_dir();
+// `ask_shared`: the game's status says setup >= kServedShared. A game asked a --setup verb it does not serve starts as
+// if run on its own (every release before re-setup-kit's --shared did), so the launcher sends only what it advertises.
+constexpr int kServedShared = 2;  // rekit::kServedShared, until the kit pinned here has it
 Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Original>& sources, const std::vector<std::string>& more,
-                  const std::string& folder, const Progress& progress, const Meter* meter = nullptr, int search_seconds = 120);
+                  const std::string& folder, const Progress& progress, const Meter* meter = nullptr, int search_seconds = 120,
+                  bool ask_shared = false);
 
 // Whether `bin` is inside the AppImage this program runs from ($APPDIR), so goes away with it.
 bool in_own_mount(const std::string& bin);
