@@ -6,8 +6,10 @@
 # removed; the real MechWarrior 3 Rebuild folder and its registration are compared before and after.
 #
 #   setup_cases.ps1 -Work <empty scratch folder> -New <package folder: ...\MW3-Rebuild-<v>-win64\BattleTech>
-#                   -Version <v> [-Cases 1,2,...] [-Mw3Setup <MechWarrior 3's Setup built with /DSharedAppId=the
-#                   stand-in below> -Mw3AppId <its stand-in AppId> -Mw3Dir <where it installs>]
+#                   -Version <v> [-Cases 1,2,...] [-Mw3Setup <MechWarrior 3 alone's Setup (mech3-re) built with
+#                   /DStem=MW3-alone /DSharedAppId=<$TS below> /DAloneAppId=<-Mw3AppId>> -Mw3AppId <its stand-in>]
+# MechWarrior 3 alone's Setup installs in place in the old alone folder it finds by the old shared key (-Mw3Dir,
+# the stand-in 1.8.2 folder unless given).
 # Run it from the checkout (tools\windows is found beside it), in an administrator shell (the all-users cases).
 param(
   [Parameter(Mandatory = $true)][string]$Work,
@@ -15,7 +17,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Version,
   [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
   [string]$Mw3Setup,
-  [string]$Mw3AppId,
+  [string]$Mw3AppId = 'B7E5F003-1A2B-4C3D-8E4F-5A6B7C8D9E03',
   [string]$Mw3Dir,
   [string]$Iscc = 'iscc'
 )
@@ -33,6 +35,7 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 $PF = Join-Path $Work 'pf'                       # stand-in parent of the old installs
 $OldDefault = Join-Path $PF 'MechWarrior 3 Rebuild'  # the old default folder's name, never the real one
 $Chosen = Join-Path $PF 'Chosen Folder'
+if (-not $Mw3Dir) { $Mw3Dir = $OldDefault }
 $NewAll = Join-Path $env:ProgramFiles 'BattleTech'
 $NewMe = Join-Path $env:LOCALAPPDATA 'Programs\BattleTech'
 foreach ($d in $NewAll, $NewMe) { if (Test-Path $d) { throw "$d exists already: these cases install there; move it first" } }

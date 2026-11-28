@@ -136,7 +136,11 @@ if ($SetupLog -and $LogText) {
   Add-Check "Setup's log says '$LogText'" { param($t) (Get-Content -LiteralPath $SetupLog -Raw) -like "*$t*" } $LogText "$LogText-not-in-the-log"
 }
 if ($Mw3AppId) {
-  Add-Check 'MechWarrior 3''s own registration, at its folder with mw3.exe' { param($d) $h = Reg-Hive $Mw3AppId; $h -and (Same (Reg-Dir $h $Mw3AppId) $d) -and (Test-Path -LiteralPath "$d\mw3.exe") } $Mw3Dir "$Mw3Dir-wrong"
+  Add-Check 'MechWarrior 3''s own registration, at its folder with mw3.exe and no launcher' { param($d) $h = Reg-Hive $Mw3AppId; $h -and (Same (Reg-Dir $h $Mw3AppId) $d) -and (Test-Path -LiteralPath "$d\mw3.exe") -and -not (Test-Path -LiteralPath "$d\mw3launcher.exe") } $Mw3Dir "$Mw3Dir-wrong"
+  $mw3Hive = Reg-Hive $Mw3AppId
+  if ($mw3Hive) {
+    Add-Check 'MechWarrior 3''s Start-menu shortcut to its mw3.exe' { param($t) Same (Lnk-Target (Join-Path (Programs $mw3Hive) 'MechWarrior 3.lnk')) $t } "$Mw3Dir\mw3.exe" "$Mw3Dir\mw3launcher.exe"
+  }
 }
 
 $failed = 0
