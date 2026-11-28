@@ -115,13 +115,13 @@ function Dist([string]$name, [string[]]$extra) {
 $DistOld = Dist 'old' @()
 $Dist124 = Dist '124' @('mw3.exe', 'mw3pm.exe')
 $DistAlone = Dist 'alone' @('mw3.exe')
-function Build([string]$iss, [string]$out, [string[]]$defs) {
+function Build([string]$file, [string]$out, [string[]]$defs) {
   New-Item -ItemType Directory -Force $out | Out-Null
-  $a = @('/Qp', "/O$out") + $defs + @((Join-Path $Iss $iss))
+  $a = @('/Qp', "/O$out") + $defs + @((Join-Path $Iss $file))
   $ErrorActionPreference = 'Continue'  # iscc's stderr lines are not failures; its exit code says
   $said = & $Iscc @a 2>&1
   $ErrorActionPreference = 'Stop'
-  if ($LASTEXITCODE) { $said | ForEach-Object { Write-Host $_ }; throw "iscc $iss failed ($LASTEXITCODE)" }
+  if ($LASTEXITCODE) { Write-Host "iscc: $((Get-Command $Iscc).Source) $($a -join ' ')"; $said | ForEach-Object { Write-Host $_ }; throw "iscc $file failed ($LASTEXITCODE)" }
   return (Get-ChildItem -LiteralPath $out -Filter *.exe | Select-Object -First 1).FullName
 }
 $S = Join-Path $Work 'setups'
