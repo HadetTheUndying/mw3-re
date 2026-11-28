@@ -2059,7 +2059,7 @@ void Launcher::got_original(const own::Result& r) {
     std::printf("mw3: launcher: original: %s: not set up: %s\n", key.c_str(), r.summary.c_str());
     status_ = name + " is installed. " +
               (r.cancelled ? std::string("Getting its original game files was canceled") : "Its original game files could not be fetched (" + r.summary + ")") +
-              ": add them from GAME FILES on its gear.";
+              ": GET GAME FILES on its card tries again, or finds your own copy.";
     status_good_ = r.cancelled;
     std::printf("mw3: launcher: %s\n", status_.c_str());
   } else {
@@ -4993,7 +4993,7 @@ LauncherChoice Launcher::run() {
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
   if (!o_.setup_only && !o_.pm) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
   if (o_.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
-  if (o_.hidden) flags |= SDL_WINDOW_HIDDEN;
+  if (o_.hidden || !o_.shot.empty()) flags |= SDL_WINDOW_HIDDEN;  // a shot is drawn unseen too: no window on the screen of whoever runs the checks
   win_ = SDL_CreateWindow(o_.setup_only || o_.pm ? (o_.pm ? "Pirate's Moon" : "MechWarrior 3") : "BattleTech", o_.win_w, o_.win_h, flags);
   if (!win_ || !(ren_ = SDL_CreateRenderer(win_, nullptr)) || !ui_.attach(ren_)) {
     std::fprintf(stderr, "mw3: launcher: no window (%s): straight to the game\n", SDL_GetError());

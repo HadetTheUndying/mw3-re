@@ -2127,8 +2127,9 @@ follows (decided 2026-11-26). Only the progress and the usual CANCEL show.
   - Failure of any kind (every source bad, the setup refusing the file, a
     cancel, the folder not ours): `original: <key>: not set up: <why>`. The
     status line then says "<name> is installed. Its original game files
-    could not be fetched (<why>): add them from GAME FILES on its gear.",
-    which is today's flow.
+    could not be fetched (<why>): GET GAME FILES on its card tries again, or
+    finds your own copy." (2.3.0; the card's button opens the files screen
+    with RETRY first).
 - **A game run on its own** offers the same download from its find screen
   when its recipe names a catalog (re-setup-kit DESIGN.md, Original files).
 - Checked: `sdl_program_launcher_gets_a_games_original_files`. A stand-in
