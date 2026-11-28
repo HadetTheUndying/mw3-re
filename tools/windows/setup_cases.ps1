@@ -439,6 +439,10 @@ try {
           Log "    launcher removed, game subfolder kept: $ok; break (the launcher's exe still there) caught: $(-not $broken)"
           $script:results += [pscustomobject]@{ Case = '15 uninstall keeps games'; Ok = ($ok -and -not $broken) }
           Log ("  15 uninstall keeps games: {0}" -f $(if ($ok -and -not $broken) { 'PASS' } else { 'FAIL' })) }
+      # A number with no case (2026-11-28: "-File ... -Cases 18,19,20" reaches PowerShell 5.1 as one number, 181920,
+      # and the run said "0 cases, 0 failed"): a failure, never a silent skip.
+      default { Log "case ${c}: no such case (a list given through -File arrives as one number: call the script with &)"
+                $script:results += [pscustomobject]@{ Case = "$c no such case"; Ok = $false } }
     }
   }
 } finally {
