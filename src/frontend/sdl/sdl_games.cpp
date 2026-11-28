@@ -719,6 +719,23 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
                   const std::string& folder, const Progress& progress, const Meter* meter) {
   Done d;
   std::error_code ec;
+  // First another family game's install of the same original files, copied by the game itself and checked file by
+  // file (re-setup-kit's --setup --shared, 2026-11-28; docs/launcher.md, Original files shared): nothing downloaded.
+  // Not ok ("no other game holds these original files", a copy that failed, or an older game's "not a setup this
+  // game answers"): the download as before.
+  {
+    if (progress && !progress(0, "Looking for these game files in your other games")) return d.cancelled = true, d.words = "canceled", d;
+    std::vector<std::string> args{"--shared"};
+    if (!folder.empty()) args.push_back("--folder"), args.push_back(folder);
+    rekit::SetupMessage shared;
+    const bool said = kit_setup(bin, args, 0, [&](const rekit::SetupMessage& m) { return !progress || progress(0, m.stage); }, &shared);
+    if (said && shared.ok) {
+      std::printf("mw3: launcher: original: copied from another game's install at %s, nothing downloaded\n", shared.where.c_str());
+      return d.ok = true, d.words = shared.summary.empty() ? "Copied from your other game's files." : shared.summary, d.where = shared.where, d;
+    }
+    if (shared.cancelled) return d.cancelled = true, d.words = "canceled", d;
+    std::printf("mw3: launcher: original: not shared: %s\n", shared.summary.empty() ? "no answer" : shared.summary.c_str());
+  }
   const fs::path dir = originals_dir();
   if (fs::exists(dir, ec) && !fs::exists(dir / kOriginalMark, ec) && !fs::is_empty(dir, ec))
     return d.words = dir.string() + " is not the launcher's folder, so nothing was downloaded", d;

@@ -1858,6 +1858,7 @@ TEST(sdl_program_launcher_gets_a_games_original_files) {
                      "'--status ') if [ -f \"$R/files-in\" ]; then ST=ready; else ST=missing; fi\n"
                      "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                      "\"needs\": [], \"setup\": 1}';;\n"
+                     "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                      "'--setup --look') if [ -f \"$3\" ]; then echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';"
                      " else echo '{\"done\": true, \"ok\": false, \"summary\": \"No such file.\"}'; fi;;\n"
                      "'--setup --install') cp \"$3\" \"$R/handed\"\n";
@@ -1984,6 +1985,7 @@ TEST(sdl_program_launcher_installs_what_a_game_needs) {
                              "'--status ') if [ -f \"$R/" + k + "-in\" ]; then ST=ready; else ST=missing; fi\n"
                              "  echo '{\"kit\": 1, \"game\": \"" + k + "\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\", \"where\": \"'\"$R\"'/" + k +
                              "\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1}';;\n"
+                             "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                              "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy.\", \"into\": \"'\"$R\"'/" + k + "\"}';;\n"
                              "'--setup --install') : > \"$R/" + k + "-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/" + k +
                              "\", \"summary\": \"" + k + " is set up.\"}';;\n*) : > \"$R/played\";;\nesac\nexit 0\n";
@@ -2072,6 +2074,178 @@ TEST(sdl_program_launcher_installs_what_a_game_needs) {
   if (!check::failures) fs::remove_all(base, ec);
 }
 
+// A game installed whose original files are missing (2.3.0, docs/launcher.md, Original files on their own): fetched
+// without a press when the catalog lists a source (installed before the source was listed, as MechWarrior 1 Remake's
+// before revision 6; or a linked copy), once: a failed download is not tried again (its card says GET GAME FILES).
+// A check run fetches only with MW3_LAUNCHER_AUTO_ORIGINAL. A card a need blocks says what it lacks (GET <GAME>, the
+// tooltip listing it), and its press asks the needs question for the need alone, then installs it; a need with no
+// release is named in the question with its reason, and INSTALL ANYWAY installs the game alone.
+TEST(sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a_card) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string base = std::string(MW3_TEST_TMP) + "/launcher_blocked";
+  fs::remove_all(base, ec);
+  const std::string good(300000, 'o');
+  const std::string good_sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(good.data()), good.size());
+  const std::string bad_sum(64, '0');
+  auto read = [](const std::string& f) {
+    std::ifstream in(f, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  auto count = [](const std::string& log, const char* what) {
+    size_t n = 0;
+    for (size_t a = 0; (a = log.find(what, a)) != std::string::npos; ++a) ++n;
+    return n;
+  };
+  struct Case {
+    const char* name;
+    bool installed;        // btech installed by a first run (its catalog then listing no source)
+    bool linked;           // btech a linked copy instead
+    const char* sum;       // btech's source's SHA-256 in the second run ("" none listed)
+    bool automatic;        // MW3_LAUNCHER_AUTO_ORIGINAL in the second run
+    bool needs;            // btech needs btneed in the second run's catalog
+    bool need_released;    // btneed has a release
+    const char* press;     // MW3_LAUNCHER_PRESS in the second run ("" none)
+    bool install;          // the second run is btech's first DOWNLOAD instead (MW3_LAUNCHER_GAME_INSTALL)
+    bool shared = false;   // btech's --setup --shared copies another game's install of the same files
+  };
+  const Case cases[] = {
+      {"installed", true, false, good_sum.c_str(), true, false, true, "", false},
+      {"linked", false, true, good_sum.c_str(), true, false, true, "", false},
+      {"failed", true, false, bad_sum.c_str(), true, false, true, "", false},
+      {"check_run", true, false, good_sum.c_str(), false, false, true, "", false},
+      {"need", true, false, "", false, true, true, "BTECH", false},
+      {"need_failed", false, false, "", false, true, false, "", true},
+      {"shared", true, false, good_sum.c_str(), true, false, true, "", false, true},
+  };
+  for (const Case& c : cases) {
+    const std::string dir = base + "/" + c.name;
+    for (const char* d : {"/api", "/games", "/wd/music", "/tmp", "/rel", "/copy"}) fs::create_directories(dir + d, ec);
+    std::ofstream(dir + "/wd/music/track02.wav") << "x";
+    std::ofstream(dir + "/disc.zip", std::ios::binary) << good;
+    for (const char* repo : {"mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(dir + "/api/" + repo + ".json") << "[]";
+    for (const char* key : {"btneed", "btech"}) {  // the stand-ins, as in the needs check: their status, their setup
+      const std::string k = key, repo = k + "-re";
+      const std::string sh = "#!/bin/sh\nR='" + dir + "'\necho \"" + k + " $*\" >> \"$R/asked\"\ncase \"$1 $2\" in\n"
+                             "'--status ') if [ -f \"$R/" + k + "-in\" ]; then ST=ready; else ST=missing; fi\n"
+                             "  echo '{\"kit\": 1, \"game\": \"" + k + "\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\", \"where\": \"'\"$R\"'/" + k +
+                             "\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1}';;\n"
+                             + (c.shared && k == "btech"
+                                    ? "'--setup --shared') : > \"$R/btech-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/btech\", "
+                                      "\"summary\": \"Copied from your other game.\"}';;\n"
+                                    : "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n") +
+                             "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy.\", \"into\": \"'\"$R\"'/" + k + "\"}';;\n"
+                             "'--setup --install') : > \"$R/" + k + "-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/" + k +
+                             "\", \"summary\": \"" + k + " is set up.\"}';;\n*) : > \"$R/played\";;\nesac\nexit 0\n";
+      if (k == "btech" && c.linked) {
+        std::ofstream(dir + "/copy/btech") << sh;
+        fs::permissions(dir + "/copy/btech", fs::perms::owner_all, ec);
+        std::ofstream(dir + "/wd/mw3.cfg") << "link_btech=" << dir << "/copy/btech\n";
+      }
+      const std::string zip = dir + "/rel/" + k + "-v0.1.0-test.zip";
+      archive* a = archive_write_new();
+      archive_write_set_format_zip(a);
+      archive_write_open_filename(a, zip.c_str());
+      archive_entry* e = archive_entry_new();
+      archive_entry_set_pathname(e, key);
+      archive_entry_set_size(e, static_cast<la_int64_t>(sh.size()));
+      archive_entry_set_filetype(e, AE_IFREG);
+      archive_entry_set_perm(e, 0755);
+      archive_write_header(a, e);
+      archive_write_data(a, sh.data(), sh.size());
+      archive_entry_free(e);
+      archive_write_close(a);
+      archive_write_free(a);
+      const std::string zbytes = read(zip);
+      std::ofstream(dir + "/rel/" + k + "-SHA256SUMS") << rekit::sha256_hex(reinterpret_cast<const uint8_t*>(zbytes.data()), zbytes.size()) << "  " << k << "-v0.1.0-test.zip\n";
+      std::ofstream(dir + "/api/" + repo + ".json")
+          << "[{\"tag_name\": \"" << k << "-v0.1.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"" << k
+          << "-v0.1.0-test.zip\", \"size\": " << zbytes.size() << ", \"browser_download_url\": \"file://" << zip << "\"}, {\"name\": \"SHA256SUMS\", "
+          << "\"size\": 10, \"browser_download_url\": \"file://" << dir << "/rel/" << k << "-SHA256SUMS\"}]}]";
+    }
+    if (!c.need_released) std::ofstream(dir + "/api/btneed-re.json") << "[]";
+    auto game = [](const char* key, const char* name, const char* button, int order, const std::string& more) {
+      return std::string("{\"key\": \"") + key + "\", \"family\": \"bt\", \"order\": " + std::to_string(order) + ", \"state\": \"released\", \"name\": \"" + name +
+             "\", \"title\": \"T\", \"heading\": \"H\", \"button\": \"" + button + "\", \"description\": \"A line.\", \"repo\": \"" + key + "-re\", \"tag_prefix\": \"" +
+             key + "-v\", \"program\": \"" + key + "\", \"assets\": {\"windows\": \"{tag}-test.zip\", \"mac\": \"{tag}-test.zip\", \"linux\": \"{tag}-test.zip\"}, " +
+             "\"badge\": \"badge_mw3.png\", \"min_launcher\": \"1.5.2\"" + more + "}";
+    };
+    auto source = [&](const std::string& sum) {
+      return ", \"original\": [{\"url\": \"file://" + dir + "/disc.zip\", \"sha256\": \"" + sum + "\", \"size\": 300000, \"name\": \"disc.zip\"}]";
+    };
+    auto catalog = [&](bool second) {
+      std::string btech;
+      if (second && *c.sum) btech += source(c.sum);
+      if (second && c.needs) btech += ", \"needs\": [\"btneed\"]";
+      std::ofstream(dir + "/catalog.json")
+          << "{\"catalog\": 1, \"revision\": " << (second ? 5 : 4) << ", \"families\": [{\"key\": \"bt\", \"name\": \"BattleTech\", \"order\": 4}], \"games\": ["
+          << game("btneed", "Need Rebuild", "BTNEED", 7, source(good_sum)) << ", " << game("btech", "BattleTech Rebuild", "BTECH", 8, btech) << "]}";
+    };
+    auto run = [&](const char* log_name, const std::vector<std::pair<std::string, std::string>>& more) {
+      std::vector<std::pair<std::string, std::string>> env{
+          {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/catalog.json"},
+          {"MW3_LAUNCHER_FRAMES", "600"}, {"MW3_NO_IMPORT", "1"}, {"TMPDIR", dir + "/tmp"}, {"MW3_PM_BIN", ""}, {"MW3_MW1_BIN", ""},
+          {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
+      env.insert(env.end(), more.begin(), more.end());
+      const char* tmp_was = std::getenv("TMPDIR");
+      const std::string tmp_keep = tmp_was ? tmp_was : "";
+      for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
+      const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--window", "640x480", "--nosound", "--hidden"}, dir + "/" + log_name);
+      for (const auto& [k, v] : env) unsetenv(k.c_str());
+      if (tmp_was) setenv("TMPDIR", tmp_keep.c_str(), 1);
+      int status = 0;
+      EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+      return read(dir + "/" + log_name);
+    };
+    if (c.installed) {
+      catalog(false);
+      const std::string first = run("first.log", {{"MW3_LAUNCHER_GAME_INSTALL", "btech"}});
+      EXPECT(has(first, "games: btech now btech-v0.1.0 at ") && !fs::exists(dir + "/btech-in", ec));  // installed without its files
+    }
+    catalog(true);
+    std::vector<std::pair<std::string, std::string>> more;
+    if (c.automatic) more.push_back({"MW3_LAUNCHER_AUTO_ORIGINAL", "1"});
+    if (*c.press) more.push_back({"MW3_LAUNCHER_PRESS", c.press}), more.push_back({"MW3_LAUNCHER_NEEDS_GO", "1"});
+    if (c.install) more.push_back({"MW3_LAUNCHER_GAME_INSTALL", "btech"}), more.push_back({"MW3_LAUNCHER_NEEDS_GO", "1"});
+    const std::string log = run("launcher.log", more);
+    std::printf("blocked, %s:\n", c.name);
+    for (const char* what : {"original: bt", "card BT", "needs: ", "pressed ", "games: bt"})
+      for (size_t a = 0; (a = log.find(what, a)) != std::string::npos; ++a) std::printf("    %s\n", log.substr(a, log.find('\n', a) - a).c_str());
+    const size_t fetched = count(log, "original: btech: its game files are missing: fetched without a press");
+    const std::string name = c.name;
+    if (name == "installed" || name == "linked") {
+      EXPECT(has(log, "original: not shared: no other game holds these original files"));
+      EXPECT(fetched == 1 && has(log, "original: btech: getting its original game files (1 sources: 1 original, 0 compact), on its card"));
+      EXPECT(has(log, "original: btech: set up at ") && fs::exists(dir + "/btech-in", ec));
+      EXPECT(has(log, "card BTECH: CANCEL") || has(log, "card BTECH: GET GAME FILES"));  // the card, not the work screen
+      EXPECT(!has(log, "screen work"));
+    } else if (name == "failed") {
+      EXPECT(fetched == 1 && has(log, "original: btech: not set up: ") && !fs::exists(dir + "/btech-in", ec));  // once, not again
+      EXPECT(has(log, "card BTECH: GET GAME FILES (Missing: its game files)"));
+    } else if (name == "check_run") {
+      EXPECT(fetched == 0 && !has(log, "GETTING THE ORIGINAL") && !fs::exists(dir + "/btech-in", ec));
+      EXPECT(has(log, "card BTECH: GET GAME FILES (Missing: its game files)"));
+    } else if (name == "need") {
+      EXPECT(has(log, "card BTECH: GET NEED REBUILD (Missing: Need Rebuild)") && has(log, "pressed BTECH"));
+      EXPECT(has(log, "needs: BattleTech Rebuild needs Need Rebuild. Install it? Up to "));
+      EXPECT(has(log, "games: btneed now btneed-v0.1.0 at ") && has(log, "original: btneed: set up at ") && fs::exists(dir + "/btneed-in", ec));
+      EXPECT(has(log, "card BTECH: PLAY\n"));  // nothing missing once it is in (its own files: no source, PLAY finds them)
+    } else if (name == "shared") {  // another game's install copied: nothing downloaded, nothing handed over
+      EXPECT(fetched == 1 && has(log, "original: copied from another game's install at ") && fs::exists(dir + "/btech-in", ec));
+      const std::string asked = read(dir + "/asked");
+      EXPECT(has(asked, "btech --setup --shared") && !has(asked, "btech --setup --look") && !fs::exists(dir + "/tmp/MW3-Rebuild-originals", ec));
+    } else if (name == "need_failed") {
+      EXPECT(has(log, "needs: btech needs btneed, which cannot be installed from here now ("));
+      EXPECT(has(log, "needs: BattleTech Rebuild needs Need Rebuild, which can't be downloaded right now (") &&
+             has(log, "). Install BattleTech Rebuild on its own?"));
+      EXPECT(has(log, "games: btech now btech-v0.1.0 at ") && !has(log, "games: btneed now"));  // INSTALL ANYWAY: the game alone
+    }
+    EXPECT(!fs::exists(dir + "/played", ec));  // nothing here starts a game
+  }
+  if (!check::failures) fs::remove_all(base, ec);
+}
+
 // One bar for a DOWNLOAD (2026-11-27, docs/launcher.md, One bar for a press), served slowly (FIFOs fed at a pace):
 // the game's .zip and its original files (the catalog's size and note) one rising total, each part named on the smaller
 // line, the speed once settled, then the setup; a status that says the game has its files leaves the original out
@@ -2125,6 +2299,7 @@ TEST(sdl_program_launcher_shows_one_bar_for_a_download) {
                            "'--status ') if [ -f \"$R/files-in\" ]; then ST=ready; else ST=missing; fi\n"
                            "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                            "\"needs\": [], \"setup\": 1}';;\n"
+                           "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                            "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';;\n"
                            "'--setup --install') echo '{\"done\": false, \"at\": 500000, \"stage\": \"Copying the game files\", \"message\": \"\"}'; sleep 1\n"
                            "  : > \"$R/files-in\"; echo '{\"done\": true, \"ok\": true, \"where\": \"'\"$R\"'/files\", \"summary\": \"BattleTech is set up.\"}';;\n"
@@ -2290,6 +2465,7 @@ TEST(sdl_program_launcher_takes_a_catalog_while_open) {
                      "'--status ') if [ -f \"$R/files-in\" ]; then ST=ready; else ST=missing; fi\n"
                      "  echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": \"'$ST'\"}, \"first_run\": {\"pending\": []}, "
                      "\"needs\": [], \"setup\": 1}';;\n"
+                     "'--setup --shared') echo '{\"done\": true, \"ok\": false, \"summary\": \"no other game holds these original files\"}';;\n"
                      "'--setup --look') echo '{\"done\": true, \"ok\": true, \"words\": \"A copy of BattleTech.\", \"into\": \"'\"$R\"'/files\"}';;\n"
                      "'--setup --install') cp '" + base + "/cat3.json' \"$R/served.json\"; cp '" + base + "/cat3.json.sig' \"$R/served.json.sig\"\n"
                      "  echo '{\"done\": false, \"at\": 500000, \"stage\": \"Copying\", \"message\": \"\"}'; sleep 3; : > \"$R/files-in\"\n"

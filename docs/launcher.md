@@ -2069,9 +2069,11 @@ release.
 
 ### The original game's files (2026-11-26)
 
-No catalog lists a source today, so nothing below ever runs yet. A game
-whose catalog entry lists `"original"` sources (The games catalog) gets
-them on DOWNLOAD, right after its own release is installed.
+A game whose catalog entry lists `"original"` sources (The games catalog;
+MechWarrior 3 and Pirate's Moon since revision 5, the MechWarrior 1 games
+since revision 6) gets them on DOWNLOAD, right after its own release is
+installed, and since 2.3.0 whenever its status says they are missing
+(Original files on their own, below).
 DOWNLOAD is the player's consent, so no question and no confirm screen
 follows (decided 2026-11-26). Only the progress and the usual CANCEL show.
 
@@ -2113,6 +2115,86 @@ follows (decided 2026-11-26). Only the progress and the usual CANCEL show.
   source, the temp folder's name taken by someone's own folder, and a game
   that has its files already. Each checks that the temp file is gone.
 
+### Original files on their own (2.3.0, 2026-11-28)
+
+Before 2.3.0 the fetch ran only after a card's first DOWNLOAD. A game
+installed before its catalog entry listed a source (every MechWarrior 1
+Remake before revision 6), updated, linked, or installed by its own Setup or
+AppImage never got its files, and its card said only a grayed PLAY (a
+player's report, 2026-11-28). Now `auto_original`, run from the run loop
+when nothing else is going on (the main screen, no work, no question, no
+update queue), fetches them for the first installed game whose `--status`
+says `missing`, whose setup is served and whose catalog lists a source
+(`can_fetch_original`). No question at any size: the game is the player's.
+
+- **On its card**, not the work screen: the card's first line follows the
+  work's stage and percent (`model`, `original_panel_`), its button is
+  CANCEL. The log says `original: <key>: its game files are missing:
+  fetched without a press` and `... (N sources ...), on its card`.
+- **Once per state change.** `original_tried_` is set by every fetch and
+  cleared by `original_state_changed`: an install or update
+  (`game_installed`), a refresh of the game (`resolve_game(i, true)`: a
+  link, an uninstall), and the presses below. A failure is kept in
+  `original_failed_` (shown on the card and on its files screen) until the
+  player acts or the launcher starts again; it is never retried in a loop.
+- **Check runs** (hidden, a shot) fetch only with
+  `MW3_LAUNCHER_AUTO_ORIGINAL=1` or a live check, so no other check
+  downloads anything it did not ask for.
+- **Who pulls** (agreed with the Remake's side): started by the launcher
+  (`RE_LAUNCHER=1`) a game leaves its files to the launcher, which pulls at
+  DOWNLOAD, UPDATE, link and start; started alone, the game's own setup
+  offers the download (re-setup-kit, Original files).
+- **The files screen** offers DOWNLOAD THE GAME FILES first (`kGetOriginal`,
+  the catalog's note and size under it) while the game's files are missing
+  and a source is listed; after a failure it says RETRY THE DOWNLOAD and
+  the status line gives the reason. That one runs on the work screen.
+
+### Original files shared (2.3.0, 2026-11-28)
+
+Before anything is downloaded, `get_original` asks the game
+`--setup --shared [--folder <L>]` (re-setup-kit, served like `--install`,
+its progress lines then done). The launcher has no game's file list, so
+the game itself copies another family game's install made from the same
+source, checked file by file: ok, with `where`, means set up and nothing
+downloaded (`original: copied from another game's install at <where>`).
+Not ok ("no other game holds these original files", a copy that failed,
+or an older game's "not a setup this game answers") means the download
+as before (`original: not shared: <why>`). A game whose catalog source
+is listed records it in its install (`rebuild-source.txt`), so the next
+game sharing it copies. Today the MechWarrior 1 Remake and MechWarrior 1
+Rebuild list the 1989 source. Checked by the blocked-card test's
+"shared" case (the stand-in copies; no download, no `--look`).
+
+### A blocked card (2.3.0, 2026-11-28)
+
+What stops a card's PLAY is its button (`blocked`), the first missing thing
+naming it; the status line lists all of them while the button is under the
+mouse or focused ("Missing: Pirate's Moon, its game files"):
+
+- **GET <GAME>** (`kFixGet` + the need): a game it needs (the catalog's
+  `needs`, in the catalog's order) is not installed. The press asks the
+  needs question for the blocked game (`ask_needs(i, true)`: "MechWarrior 1
+  Remake needs Pirate's Moon. Install it? Up to N MB.", INSTALL), then
+  installs the needs as a DOWNLOAD would, their original files included.
+- **SET UP <GAME>** (`kFixSetUp` + the need): the need is installed but its
+  game files are not set up (`need_where` empty); the press opens that
+  game's files screen.
+- **GET GAME FILES** (`kFixFiles` + the game): its own files are missing
+  and a source is listed, or their download failed. The press fetches them
+  on the card; after a failure (or with no source) it opens its files
+  screen, RETRY first.
+
+A game whose files are missing with no source keeps PLAY, which opens its
+own setup as before. Checked by
+`sdl_program_launcher_fetches_missing_original_files_and_names_what_blocks_a_card`:
+an installed game and a linked copy fetched without a press, a failed fetch
+tried once, a check run without the switch fetching nothing, a blocked card
+(GET NEED REBUILD, its tooltip) pressed through to the need installed and
+PLAY, and a need without a release named in the question.
+`MW3_LAUNCHER_PRESS=<name>` (checks) presses a button by its log name once
+it is enabled on the main screen; each card's button is logged as it
+changes (`card <name>: <label> (<tip>)`).
+
 ### Offline (2026-11-27)
 
 The launcher counts as offline when every game's repo was asked and none answered (each game's check `kFailed`).
@@ -2143,8 +2225,13 @@ is missing as before (MechWarrior 1, above).
 
 - **Which needs.** Each key in `needs` whose game has no program here (not
   installed, not beside the launcher) and has a release for this computer.
-  One without a release (offline, none for this platform) is left out and
-  logged, and the game installs as before.
+  Since 2.3.0 none is skipped silently: a need whose check is still asking
+  is waited for ("Checking Pirate's Moon...", `needs_wait_`, asked again
+  once it answers), and one without a release (offline, none for this
+  platform) is named in the question with its reason ("It also needs X,
+  which can't be downloaded right now (<reason>)"; when it is the only one,
+  "Install <game> on its own?" with INSTALL ANYWAY, which asks the place as
+  a first install does).
 - **N** is the sum of the job's parts (`needs_parts`): each missing need's
   package, its original files (the catalog's first `original`, else
   `compact`) unless its game files are already known (`need_where`, the

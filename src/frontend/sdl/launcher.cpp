@@ -241,6 +241,7 @@ struct Button {
   const char* kind = "plate";  // plate (the other screens' steel), amber, flat (the bottom row), gear (a panel's, a
                                // cog), seg (a split button's end, 2026-11-22: a game's UPDATE joined to its PLAY)
   std::string name;  // what the log and the checks call it ("" the label): a panel's PLAY by its game
+  std::string tip;   // said on the status line while it is under the mouse or focused (a blocked card's list of what is missing)
   const std::string& log_name() const { return name.empty() ? label : name; }
 };
 
@@ -270,6 +271,10 @@ enum Id {
   kGameLink = 180,   // the page's LINK AN INSTALL (a picker), UNLINK, UNINSTALL, BACK
   kGameUnlink, kGameUninstall, kGameFilesPick, kGameBack,
   kGameRemove,  // UNINSTALL of the linked copy (2026-11-24)
+  kFixGet = 210,     // + the needed game: a blocked card's GET <GAME> (2026-11-28): its DOWNLOAD, the needs question first
+  kFixSetUp = 220,   // + the needed game: SET UP <GAME>, its files screen (its game files are not set up)
+  kFixFiles = 230,   // + the game: GET GAME FILES, its catalog's original files fetched now (after a failure: its files screen)
+  kGetOriginal = 240,  // the files screen's DOWNLOAD THE GAME FILES (RETRY THE DOWNLOAD after a failure)
   kUninstallGo, kUninstallAll, kUninstallBack,  // UNINSTALL's confirm: the program, the program and its game files, KEEP IT  // its PICK A FILE: the one picker (1.3.4 had it at kCopy + 1, the second row's id: that row opened the picker)
 };
 
@@ -529,7 +534,8 @@ class Launcher {
   // A DOWNLOAD whose game needs others not installed (2.0.1, docs/launcher.md, A game's needs): asked once (confirm
   // 9), then each need installed as its own DOWNLOAD would be, then the game, on the queue above in one job.
   std::string need_where(int n) const;  // the game files of a needed game in use ("" none known): --with's
-  bool ask_needs(int i);                // false: nothing missing that the launcher can install
+  bool ask_needs(int i, bool play = false);  // false: nothing missing; `play`: a card's GET <GAME>, i itself kept
+  bool needs_asking(int i);             // a game i needs is not installed and its check has not answered
   std::vector<job::Part> needs_parts(int i) const;  // the job's parts: each need, its original files unless found, then i
   void needs_go();
   int needs_game_ = -1;
@@ -545,6 +551,29 @@ class Launcher {
   void game_installed(const sdlfe::games::Done& d);
   bool get_original(int i);  // after its DOWNLOAD: its original files from its catalog entry, when it lacks them
   void got_original(const own::Result& r);
+  // 2026-11-28 (a player's Remake never got its MechWarrior (1989)): a game whose status says its original files are
+  // missing gets them from its catalog's source without a press, once for each state (docs/launcher.md, Original files
+  // on their own). A failure is kept until the player acts or the next start; never tried again in a loop.
+  bool auto_original();
+  bool original_tried_[upgrades::update::kMaxGames] = {};
+  std::string original_failed_[upgrades::update::kMaxGames];
+  bool original_auto_ = false;  // the kOriginal work is shown on its card (no DOWNLOAD screen around it)
+  int original_panel_ = -1;     // that card's place in panels_ (its progress line, model())
+  bool can_fetch_original(int i) const;  // its catalog lists a source for the version it is
+  void original_state_changed(int i);   // a link, an update, an install: tried again
+  // What keeps game i from playing (2026-11-28; before, a grayed PLAY that said nothing): the first thing missing as its button
+  // (needed games in the catalog's order, then its own files), and all of them for the tip; id 0 when nothing.
+  struct Blocked {
+    int id = 0;
+    std::string label, tip;
+  };
+  Blocked blocked(int i);
+  int setup_game() const;
+  std::string card_logged_[upgrades::update::kMaxGames];  // each card's button as last logged (the checks read it)
+  bool press_done_ = false;                               // MW3_LAUNCHER_PRESS's press made (checks)
+  bool needs_play_ = false;  // the needs question came from a card's GET <GAME>: the card's own game stays as it is
+  int needs_wait_ = -1;      // a press whose needs' checks are still asking: asked again once they answer
+  bool needs_wait_play_ = false;
   std::string game_words(int i) const;  // a card's line for a game not installed
   std::string& game_bin(int i) {
     return i == 0 ? o_.game_bin : i == 1 ? o_.pm_bin : i == 2 ? o_.mw1_bin : i == 3 ? o_.mw1r_bin : i == 4 ? o_.chi_bin : i == 5 ? o_.chirm_bin : more_bin_[i];
@@ -949,6 +978,7 @@ void Launcher::resolve_games() {
 // `refresh` then reads its version, files and status again, and its card's DOWNLOAD/UPDATE answer).
 void Launcher::resolve_game(int i, bool refresh) {
   const upgrades::update::Game g = upgrades::update::game_at(i);
+  if (refresh) original_state_changed(i);  // installed, updated, linked: its original files looked at again (auto_original)
   std::string prog;
   has_installed_[i] = sdlfe::games::installed(game_root(i), g, &installed_[i], &prog);
   if (!beside_[i]) find_link(i);
@@ -1670,35 +1700,72 @@ std::vector<job::Part> Launcher::needs_parts(int i) const {
     parts.push_back(game_part(n, catalog_game(game_at(n)).name.c_str()));
     if (need_where(n).empty()) add_original_parts(n, &parts);
   }
+  if (needs_play_) return parts;  // a card's GET <GAME>: its own game is there (its files come after, auto_original)
   parts.push_back(game_part(i, catalog_game(game_at(i)).name.c_str()));
   if (!has_installed_[i]) add_original_parts(i, &parts);
   return parts;
 }
 
-bool Launcher::ask_needs(int i) {
+// 2026-11-28 (before, a need not installable at that moment was left out unsaid): a need whose check is still
+// asking is waited for ("Checking Pirate's Moon...", asked again once it answers, the run loop), and one that cannot
+// be installed now is named in the question with its reason, never left out unsaid.
+bool Launcher::ask_needs(int i, bool play) {
   using namespace upgrades::update;
-  needs_missing_.clear(), needs_bytes_ = 0, needs_game_ = -1;
+  using GC = GameCheck;
+  needs_missing_.clear(), needs_bytes_ = 0, needs_game_ = -1, needs_play_ = play;
   if (!games_on_) return false;
   const CatalogGame& e = catalog_game(game_at(i));
+  auto names_of = [](const std::vector<int>& games) {
+    std::string out;
+    for (size_t k = 0; k < games.size(); ++k)
+      out += (k == 0 ? "" : k + 1 == games.size() ? " and " : ", ") + catalog_game(game_at(games[k])).name;
+    return out;
+  };
+  std::vector<int> asking, failed;
+  std::string why;
   for (const std::string& key : e.needs) {
     Game g;
     if (!game_of_key(key, &g)) continue;
     const int n = static_cast<int>(g);
     if (n == i || beside_[n] || !game_bin(n).empty()) continue;  // there already
-    if (checks_[n].kind != GameCheck::kNewer) {  // no release to install from (offline, none for this computer): as before
-      std::printf("mw3: launcher: needs: %s needs %s, which cannot be installed from here now\n", e.key.c_str(), key.c_str());
+    if (checks_[n].kind == GC::kAsking) {
+      asking.push_back(n);
+      continue;
+    }
+    if (checks_[n].kind != GC::kNewer) {  // offline, none for this computer: said in the question
+      std::string w = game_words(n);
+      w = w.substr(0, w.find('\n'));
+      if (!w.empty() && w.back() == ':') w.pop_back();
+      if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
+      if (why.empty()) why = w;
+      std::printf("mw3: launcher: needs: %s needs %s, which cannot be installed from here now (%s)\n", e.key.c_str(), key.c_str(), w.c_str());
+      failed.push_back(n);
       continue;
     }
     needs_missing_.push_back(n);
   }
-  if (needs_missing_.empty()) return false;
+  if (!asking.empty()) {
+    needs_missing_.clear(), needs_wait_ = i, needs_wait_play_ = play;
+    status_ = "Checking " + names_of(asking) + "...", status_good_ = true;
+    std::printf("mw3: launcher: needs: %s waits for %s's check\n", e.key.c_str(), names_of(asking).c_str());
+    layout();
+    return true;
+  }
+  needs_wait_ = -1;
+  if (needs_missing_.empty() && failed.empty()) return false;
   for (const job::Part& p : needs_parts(i)) needs_bytes_ += p.bytes;
-  std::string names;
-  for (size_t k = 0; k < needs_missing_.size(); ++k)
-    names += (k == 0 ? "" : k + 1 == needs_missing_.size() ? " and " : ", ") + catalog_game(game_at(needs_missing_[k])).name;
-  const size_t all = needs_missing_.size() + 1;
-  confirm_text_ = e.name + " needs " + names + ". Install " + (all == 2 ? std::string("both") : all == 3 ? std::string("all three") : "all " + std::to_string(all)) +
-                  "? Up to " + job::mb(needs_bytes_) + ".";
+  std::string text;
+  if (!needs_missing_.empty()) {
+    const size_t all = needs_missing_.size() + (play ? 0 : 1);
+    const std::string which = play ? (needs_missing_.size() == 1 ? std::string("it") : "them")
+                              : all == 2 ? std::string("both") : all == 3 ? std::string("all three") : "all " + std::to_string(all);
+    text = e.name + " needs " + names_of(needs_missing_) + ". Install " + which + "? Up to " + job::mb(needs_bytes_) + ".";
+  }
+  if (!failed.empty()) {
+    text += (text.empty() ? e.name + " needs " : std::string(" It also needs ")) + names_of(failed) + ", which can't be downloaded right now (" + why + ")";
+    text += needs_missing_.empty() && !play ? ". Install " + e.name + " on its own?" : ".";
+  }
+  confirm_text_ = text;
   needs_game_ = i, confirm_go_ = 9, screen_ = kConfirm, status_.clear();
   std::printf("mw3: launcher: needs: %s\n", confirm_text_.c_str());
   layout();
@@ -1708,12 +1775,31 @@ bool Launcher::ask_needs(int i) {
 
 // INSTALL ALL: the needs, then the game, each through install_game_now as its own DOWNLOAD (its package, then its
 // original files when its setup finds none: get_original), one job for the bar. A failure or CANCEL stops the queue
-// there; what is installed stays.
+// there; what is installed stays. A card's GET <GAME> (needs_play_): the needs alone, its own files after them
+// (auto_original). Only needs that cannot come now (INSTALL ANYWAY): the game alone.
+bool Launcher::needs_asking(int i) {
+  using namespace upgrades::update;
+  for (const std::string& key : catalog_game(game_at(i)).needs) {
+    Game g;
+    if (!game_of_key(key, &g)) continue;
+    const int n = static_cast<int>(g);
+    if (n != i && !beside_[n] && game_bin(n).empty() && checks_[n].kind == GameCheck::kAsking) return true;
+  }
+  return false;
+}
+
 void Launcher::needs_go() {
   const int i = needs_game_;
-  if (i < 0 || work_ || needs_missing_.empty()) return;
+  if (i < 0 || work_) return;
+  if (needs_missing_.empty()) {
+    needs_game_ = -1, confirm_go_ = 0, screen_ = kMain;
+    if (needs_play_) return layout();
+    return ask_place(i);  // INSTALL ANYWAY: a first install on its own, its place asked as without needs
+  }
   start_job(upgrades::update::catalog_game(upgrades::update::game_at(i)).name, needs_parts(i));
-  update_queue_ = needs_missing_, update_queue_.push_back(i), update_queue_self_ = false;
+  update_queue_ = needs_missing_;
+  if (!needs_play_) update_queue_.push_back(i);
+  update_queue_self_ = false;
   needs_game_ = -1, needs_missing_.clear(), confirm_go_ = 0, place_game_ = -1;
   next_update();
 }
@@ -1788,6 +1874,7 @@ void Launcher::install_file_go() {
 void Launcher::game_installed(const sdlfe::games::Done& d) {
   using namespace upgrades::update;
   const int i = static_cast<int>(d.game);
+  original_state_changed(i);
   const std::string key = std::string("games_") + game_info(d.game).key;
   if (place_game_ == i && work_game_ == i) {  // a card's INSTALL: its folder kept for UPDATE and the game files
     games_place_[i] = place_, own::save_config_value(o_.write_dir, key, place_);
@@ -1814,7 +1901,8 @@ void Launcher::game_installed(const sdlfe::games::Done& d) {
 
 // A game just installed whose catalog entry lists its original files (2026-11-26, docs/launcher.md, Games on demand)
 // and whose status says it lacks them: they are fetched and handed to its own setup at once (the DOWNLOAD press is the
-// player's say; no question), its progress and CANCEL on the work screen. False: nothing to do, or it cannot be
+// player's say; no question), its progress and CANCEL on the work screen; or on its card when auto_original found
+// them missing (2.3.0: an UPDATE, a linked copy, a game set up outside the launcher). False: nothing to do, or it cannot be
 // (said in the log), and the launcher goes on as before.
 bool Launcher::get_original(int i) {
   using namespace upgrades::update;
@@ -1840,8 +1928,15 @@ bool Launcher::get_original(int i) {
     std::printf("mw3: launcher: original: %s: not fetched: its compact copies need a newer game than %s\n", e.key.c_str(), s.version.c_str());
     return job_drop(i, e.name + " needs updating before its game files can be downloaded"), false;
   }
-  std::printf("mw3: launcher: original: %s: getting its original game files (%d sources: %d original, %d compact)\n", e.key.c_str(),
-              static_cast<int>(sources.size()), static_cast<int>(e.original.size()), static_cast<int>(sources.size() - e.original.size()));
+  std::printf("mw3: launcher: original: %s: getting its original game files (%d sources: %d original, %d compact)%s\n", e.key.c_str(),
+              static_cast<int>(sources.size()), static_cast<int>(e.original.size()), static_cast<int>(sources.size() - e.original.size()),
+              original_auto_ ? ", on its card" : "");
+  original_tried_[i] = true, original_failed_[i].clear();
+  if (!job_ || !job_->has("original:" + e.key)) {  // not part of a DOWNLOAD's job: a bar of its own
+    std::vector<job::Part> parts;
+    add_original_parts(i, &parts);
+    start_job(e.name, std::move(parts));
+  }
   work_ = std::make_unique<Work>();
   work_->kind = Work::kOriginal;
   work_game_ = i;
@@ -1860,8 +1955,81 @@ bool Launcher::get_original(int i) {
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
     return res;
   });
-  screen_ = kWorking, layout();
+  if (!original_auto_) screen_ = kWorking;
+  layout();
   return true;
+}
+
+// The game the files screen is for: a kit game's, else MechWarrior 3's or Pirate's Moon's (-1: none).
+int Launcher::setup_game() const {
+  if (screen_ != kSetupScreen || o_.setup_only) return -1;
+  if (kit_files_ >= 0) return kit_files_;
+  return from_files_ ? (files_pm_ ? 1 : 0) : -1;
+}
+
+// What stops a card's PLAY (2026-11-28, 2.3.0; docs/launcher.md, A blocked card): the games it needs (the catalog's
+// order) not installed (GET <GAME>) or with no game files (SET UP <GAME>), then its own game files missing where the
+// catalog lists a source or their download failed (GET GAME FILES). The first names the button; the tip lists all.
+Launcher::Blocked Launcher::blocked(int i) {
+  using namespace upgrades::update;
+  Blocked b;
+  if (i < 0 || i >= game_count() || game_bin(i).empty()) return b;
+  auto upper = [](std::string n) {
+    for (char& ch : n) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return n;
+  };
+  std::vector<int> needs;
+  for (const std::string& key : catalog_game(game_at(i)).needs)
+    if (Game g; game_of_key(key, &g) && static_cast<int>(g) != i) needs.push_back(static_cast<int>(g));
+  std::sort(needs.begin(), needs.end());
+  std::vector<std::string> missing;
+  for (int n : needs) {
+    const std::string name = catalog_game(game_at(n)).name;
+    if (game_bin(n).empty() && !beside_[n]) {
+      missing.push_back(name);
+      if (!b.id) b.id = kFixGet + n, b.label = "GET " + upper(name);
+    } else if (need_where(n).empty()) {
+      missing.push_back(name + "'s game files");
+      if (!b.id) b.id = kFixSetUp + n, b.label = "SET UP " + upper(name);
+    }
+  }
+  if (kit_known_[i] && kit_status_[i].state == rekit::Status::kMissing && (can_fetch_original(i) || !original_failed_[i].empty())) {
+    missing.push_back(i == 2 ? std::string("MechWarrior (1989)'s game files") : "its game files");
+    if (!b.id) b.id = kFixFiles + i, b.label = "GET GAME FILES";
+  }
+  for (size_t k = 0; k < missing.size(); ++k) b.tip += (k ? ", " : "Missing: ") + missing[k];
+  return b;
+}
+
+bool Launcher::can_fetch_original(int i) const {
+  using namespace upgrades::update;
+  if (i < 0 || i >= game_count() || !kit_known_[i]) return false;
+  const CatalogGame& e = catalog_game(game_at(i));
+  return (!e.original.empty() || !e.compact.empty()) && kit_status_[i].setup >= rekit::kServedSetup &&
+         !original_sources(e, kit_status_[i].version).empty();
+}
+
+void Launcher::original_state_changed(int i) {
+  if (i < 0 || i >= upgrades::update::kMaxGames) return;
+  original_tried_[i] = false, original_failed_[i].clear();
+}
+
+// Run from the run loop when nothing else is going on: the first installed game whose status says its original files
+// are missing and whose catalog lists a source gets them, on its card. A check run (hidden, a shot) only with
+// MW3_LAUNCHER_AUTO_ORIGINAL=1 (checks) or a live check, so no other check fetches anything it did not ask for.
+bool Launcher::auto_original() {
+  if (work_ || screen_ != kMain || !games_on_ || asking_ || ask_pending_ || update_box_ || !update_queue_.empty()) return false;
+  if ((o_.hidden || !o_.shot.empty()) && !SDL_getenv("MW3_LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
+  for (int i = 0; i < upgrades::update::game_count(); ++i) {
+    if (original_tried_[i] || game_bin(i).empty() || running(i) || checking(i) || !kit_known_[i]) continue;
+    if (kit_status_[i].state != rekit::Status::kMissing || !can_fetch_original(i)) continue;
+    original_auto_ = true;
+    std::printf("mw3: launcher: original: %s: its game files are missing: fetched without a press\n",
+                upgrades::update::game_info(upgrades::update::game_at(i)).key);
+    if (get_original(i)) return true;
+    original_auto_ = false, original_tried_[i] = true;
+  }
+  return false;
 }
 
 // Its original files in: in use as a PICK A FILE's would be. Not: the game installed as before, GAME FILES for them.
@@ -1872,8 +2040,11 @@ void Launcher::got_original(const own::Result& r) {
   const std::string where = game_done_ ? game_done_->where : std::string();
   status_fresh_[i] = false;
   screen_ = kMain;
+  original_auto_ = false, original_panel_ = -1;
   if (!r.ok) {
     if (r.cancelled) update_queue_.clear(), update_queue_self_ = false;  // CANCEL: a DOWNLOAD's needs stop here (2.0.1)
+    // Kept until the player acts or the next start (the card's GET GAME FILES opens its files screen with RETRY).
+    original_failed_[i] = r.cancelled ? "Getting the game files was canceled" : "The download failed: " + r.summary;
     std::printf("mw3: launcher: original: %s: not set up: %s\n", key.c_str(), r.summary.c_str());
     status_ = name + " is installed. " +
               (r.cancelled ? std::string("Getting its original game files was canceled") : "Its original game files could not be fetched (" + r.summary + ")") +
@@ -2810,6 +2981,7 @@ void Launcher::layout() {
         std::string label = "PLAY", name;
         bool on = true, soon = false;  // soon: not out yet (a card greyed when all its games are)
         int upd = -1;                  // the game whose UPDATE splits the button
+        std::string tip;               // a blocked card's list of what is missing (the status line, under the mouse)
       };
       Panel pn[upgrades::update::kMaxGames];
       auto fix_keep = [](Panel& p) { p.keep.resize(p.lines.size(), 0); };
@@ -2852,6 +3024,13 @@ void Launcher::layout() {
         fix_keep(p);
         update_line(p, i);
         p.id = kKitPlay + i, p.name = name, p.on = !work_, p.upd = i;
+        if (const Blocked b = blocked(i); b.id) {
+          p.id = b.id, p.label = b.label, p.tip = b.tip;
+          if (b.id == kFixFiles + i && p.lines.size() > 1)
+            p.lines[1] = original_failed_[i].empty() ? "Not downloaded yet" : original_failed_[i];
+          else if (b.id != kFixFiles + i)  // a need: what is missing, not the PLAY line it replaces
+            p.lines = {"Not ready", b.tip}, fix_keep(p), update_line(p, i);
+        }
       };
       const std::string ready = "Ready, " + official_words(install_.version, mw3_program_, false) + ": " +
                                 versions_words(install_.version, mw3_program_);
@@ -2919,7 +3098,10 @@ void Launcher::layout() {
           }
           fix_keep(p);
           update_line(p, 2);
-          p.id = kMw1, p.name = button(2), p.on = needs.empty(), p.upd = 2;
+          p.id = kMw1, p.name = button(2), p.on = !work_, p.upd = 2;
+          // What stops it is the button (2026-11-28, 2.3.0: a grayed PLAY said nothing): GET <GAME>, SET UP <GAME>,
+          // GET GAME FILES; the first missing names it, the tooltip lists them all.
+          if (const Blocked b = blocked(2); b.id) p.id = b.id, p.label = b.label, p.tip = b.tip;
         }
       }
       {  // MW1's ORIGINAL: MechWarrior 1 Rebuild (mech1-re), a kit game (the raw port's own entry went in b5)
@@ -3011,10 +3193,19 @@ void Launcher::layout() {
         // A game running (2026-11-26): RUNNING, grayed, until it exits; its UPDATE waits for that (pressed, it is
         // begun then).
         const int gi = rows[k].game;
-        const bool split = p.upd >= 0 && can_update(p.upd), run = running(gi);
-        {
+        const bool pulling = original_auto_ && work_ && work_->kind == Work::kOriginal && work_game_ == gi;
+        const bool split = !pulling && p.upd >= 0 && can_update(p.upd), run = running(gi);
+        if (pulling) {  // its original files on their way, on its card (auto_original): the line follows them (model)
+          original_panel_ = static_cast<int>(panels_.size()) - 1;
+          if (panels_.back().lines.empty()) panels_.back().lines.push_back({"", "amber"});
+          panels_.back().lines[0] = {"Getting its game files...", "amber"};
+          Button& b = add(kCancel, group.c_str(), "CANCEL");
+          b.kind = "amber", b.name = p.name + " CANCEL";
+        } else {
           Button& b = add(p.id, group.c_str(), run ? "RUNNING" : p.label, "", p.on && !run);
-          b.kind = split ? "amber split" : "amber", b.name = p.name;
+          b.kind = split ? "amber split" : "amber", b.name = p.name, b.tip = p.tip;
+          if (const std::string said = b.label + (p.tip.empty() ? "" : " (" + p.tip + ")"); said != card_logged_[gi])
+            card_logged_[gi] = said, std::printf("mw3: launcher: card %s: %s\n", p.name.c_str(), said.c_str());
         }
         if (split) {
           Button& b = add(kGameUpdate + p.upd, group.c_str(), "UPDATE TO " + upgrades::update::game_version(checks_[p.upd].release.tag), "",
@@ -3058,6 +3249,16 @@ void Launcher::layout() {
       // folder; pick_source). The 1.2 patch is built in (patch12.h).
       // PICK A FILE and PICK A FOLDER (2026-11-24) go to a picker whatever is on this computer. A kit game whose
       // files are in: those are no answer, so its search (which would find them again) is not offered.
+      // The catalog's original files (2026-11-28, 2.3.0): offered first while the game's are not set up, RETRY after a
+      // failed download (its reason on the status line).
+      if (const int g = setup_game(); g >= 0 && !original_failed_[g].empty() && status_.empty())
+        status_ = original_failed_[g], status_good_ = false;
+      if (const int g = setup_game(); g >= 0 && kit_known_[g] && kit_status_[g].state == rekit::Status::kMissing && can_fetch_original(g)) {
+        const upgrades::update::CatalogGame& e = upgrades::update::catalog_game(upgrades::update::game_at(g));
+        const upgrades::update::CatalogGame::Original& o = e.original.empty() ? e.compact.front() : e.original.front();
+        add(kGetOriginal, "find", original_failed_[g].empty() ? "DOWNLOAD THE GAME FILES" : "RETRY THE DOWNLOAD",
+            (o.note.empty() ? std::string("The original game files") : o.note) + " \xc2\xb7 " + job::mb(static_cast<uint64_t>(o.size)));
+      }
       if (kit_files_ >= 0 && kit_set_up(kit_files_)) {
         add(kPickFile, "find", "PICK A FILE", kit_ask_.find_sub);
         add(kPickFolder, "pick", "PICK A FOLDER");
@@ -3205,9 +3406,14 @@ void Launcher::layout() {
         add_go(kPlaceGo, "DOWNLOAD");
         break;
       } else if (confirm_go_ == 9) {  // ours (2.0.1): a DOWNLOAD's games it needs, and how much may come
-        add(kNeedsGo, "go", "INSTALL ALL").kind = "amber";
-        first_focus = static_cast<int>(buttons_.size()) - 1;
-        add(kBack, "go", "CANCEL");
+        // 2026-11-28: a card's GET <GAME> installs the needs alone (INSTALL); needs that cannot come now leave the game
+        // alone to install (INSTALL ANYWAY), or nothing to do from a card (BACK only).
+        const bool none = needs_missing_.empty();
+        if (!(none && needs_play_)) {
+          add(kNeedsGo, "go", none ? "INSTALL ANYWAY" : needs_play_ ? "INSTALL" : "INSTALL ALL").kind = "amber";
+          first_focus = static_cast<int>(buttons_.size()) - 1;
+        }
+        add(kBack, "go", none && needs_play_ ? "BACK" : "CANCEL");
         break;
       } else if (confirm_go_ == 8) {  // ours: no music came out of ADD FROM MY DISC's pick (2026-11-24)
         add(kPlayNoMusic, "plates", "PLAY WITHOUT MUSIC").kind = "amber";
@@ -3318,6 +3524,22 @@ UiModel Launcher::model() {
   m.panels = panels_;  // kept on the other screens: the list stays as it was scrolled
   m.empty = panels_.empty() ? empty_words_ : std::string();
   m.status = status_, m.status_kind = status_good_ ? "good" : "bad";
+  if (screen_ == kMain && original_auto_ && work_ && original_panel_ >= 0 && original_panel_ < static_cast<int>(m.panels.size()) &&
+      !m.panels[original_panel_].lines.empty()) {
+    own::Progress pr;
+    {
+      std::lock_guard<std::mutex> g(work_->m);
+      pr = work_->progress;
+    }
+    std::string w = pr.stage.empty() ? std::string("Getting its game files") : pr.stage;
+    if (pr.fraction > 0) w += " \xc2\xb7 " + std::to_string(static_cast<int>(pr.fraction * 100 + 0.5)) + "%";
+    m.panels[original_panel_].lines[0].text = body_.fit(w, 12, kAboutWidth);
+  }
+  if (screen_ == kMain) {  // a blocked card's button under the mouse or focused: what is missing
+    const int at = focus_ >= 0 ? focus_ : hot_;
+    if (at >= 0 && at < static_cast<int>(buttons_.size()) && !buttons_[at].tip.empty())
+      m.status = buttons_[at].tip, m.status_kind = "bad";
+  }
   // A game's own setup (mw3 or mw3pm started without the launcher): headed with that game, its badge and name (the kit
   // names no game). In the launcher every screen is headed BATTLETECH, the game a screen is for named under it
   // (2026-11-24: "launcher yes, game no").
@@ -4212,6 +4434,30 @@ void Launcher::found_plate(const std::string& path, const std::string& words) {
 }
 
 void Launcher::activate(int id) {
+  const int count = upgrades::update::game_count();
+  if (id >= kFixGet && id < kFixGet + count) {  // GET <GAME>: the needs question of the card it blocks
+    sounds_.play(Sounds::kSelect);
+    for (int g = 0; g < count; ++g)
+      if (blocked(g).id == id) return void(ask_needs(g, true));
+    return install_game(id - kFixGet);
+  }
+  if (id >= kFixSetUp && id < kFixSetUp + count) return sounds_.play(Sounds::kSelect), open_files(id - kFixSetUp);
+  if (id >= kFixFiles && id < kFixFiles + count) {  // GET GAME FILES: downloaded now on its card; after a failure, its files screen
+    sounds_.play(Sounds::kSelect);
+    const int g = id - kFixFiles;
+    if (!original_failed_[g].empty() || !can_fetch_original(g)) return open_files(g);
+    original_state_changed(g), original_auto_ = true;
+    if (!get_original(g)) original_auto_ = false, layout();
+    return;
+  }
+  if (id == kGetOriginal) {  // the files screen's DOWNLOAD THE GAME FILES / RETRY: on the work screen
+    sounds_.play(Sounds::kSelect);
+    const int g = setup_game();
+    if (g < 0) return;
+    original_state_changed(g), original_auto_ = false, status_.clear();
+    if (!get_original(g)) screen_ = kMain, layout();
+    return;
+  }
   if (id >= kGameInstall && id < kGameInstall + upgrades::update::game_count()) return install_game(id - kGameInstall);
   if (id >= kGameUpdate && id < kGameUpdate + upgrades::update::game_count()) return install_game(id - kGameUpdate);
   if (id >= kKitPlay && id < kKitPlay + upgrades::update::game_count()) {
@@ -4875,6 +5121,19 @@ LauncherChoice Launcher::run() {
     job_tick();
     for (int i = 0; i < upgrades::update::kMaxGames && !work_; ++i)  // an UPDATE that waited for its game's end
       if (update_after_[i] && !running(i)) update_after_[i] = false, install_game(i);
+    if (needs_wait_ >= 0 && !work_ && screen_ == kMain && !needs_asking(needs_wait_)) {  // a DOWNLOAD that waited for a need's check
+      const int g = needs_wait_;
+      needs_wait_ = -1;
+      if (needs_wait_play_) ask_needs(g, true);
+      else install_game(g);
+    }
+    auto_original();
+    if (const char* name = SDL_getenv("MW3_LAUNCHER_PRESS"); name && !press_done_ && !work_ && screen_ == kMain) {  // checks: a button by its log name, once it can be
+      int id = -1;
+      for (const Button& b : buttons_)
+        if (b.enabled && b.log_name() == name) id = b.id;
+      if (id >= 0) press_done_ = true, std::printf("mw3: launcher: pressed %s\n", name), activate(id);
+    }
     if (const char* late = SDL_getenv("MW3_LAUNCHER_NAV_LATE"); late && !games_check_ && !self_check_ && !nav_late_) {  // checks: the steps once the start's checks have answered (a path: and that file is there)
       std::error_code ec;
       std::fflush(stdout);  // the check reads it as it goes
