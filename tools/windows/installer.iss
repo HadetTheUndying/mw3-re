@@ -136,6 +136,9 @@ const
   OldKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#SharedAppId}}_is1';
   OwnKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#LauncherAppId}}_is1';
   OldDefaultName = 'MechWarrior 3 Rebuild';
+  { The family folder's record (the kit's DESIGN.md, The family folder): where the games and the launcher go by
+    default, the last install's pick. UTF-8 key=value lines: root=, scope=user|all, by=, at=. }
+  RootRecord = '{userappdata}\BattleTech\battletech-root.txt';
   OldWait = 120;  { half-seconds for the old uninstaller to finish }
 
 var
@@ -202,13 +205,72 @@ begin
   if OldShape = 'other' then Say('it is neither the launcher''s nor MechWarrior 3 alone''s: left alone');
 end;
 
-{ BattleTech in the install mode's Program Files; an earlier launcher's own folder when the player chose it. }
+{ The recorded family folder, or '' (none, unreadable, or the other install mode's: an only-for-me install never
+  defaults into an all-users folder it cannot write, nor an all-users one into a user's). }
+function RecordedRoot(): String;
+var
+  Raw: AnsiString;
+  Lines: TStringList;
+  I: Integer;
+  Root, Scope: String;
+begin
+  Result := '';
+  if not LoadStringFromFile(ExpandConstant(RootRecord), Raw) then exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := UTF8Decode(Raw);
+    for I := 0 to Lines.Count - 1 do begin
+      if Pos('root=', Lines[I]) = 1 then Root := Trim(Copy(Lines[I], 6, MaxInt));
+      if Pos('scope=', Lines[I]) = 1 then Scope := Trim(Copy(Lines[I], 7, MaxInt));
+    end;
+  finally
+    Lines.Free;
+  end;
+  if Root = '' then exit;
+  if ((Scope = 'all') and not IsAdminInstallMode) or ((Scope = 'user') and IsAdminInstallMode) then begin
+    Say('the recorded family folder ' + Root + ' is for ' + Scope + ' users: not this install mode''s');
+    exit;
+  end;
+  Result := RemoveBackslash(Root);
+end;
+
+{ After an install: this folder is the family's, the default for every game and the launcher from now on. }
+procedure WriteRoot();
+var
+  Lines: TArrayOfString;
+  Path, Tmp, Scope: String;
+begin
+  Path := ExpandConstant(RootRecord);
+  Tmp := Path + '.tmp';
+  if IsAdminInstallMode then Scope := 'all' else Scope := 'user';
+  SetArrayLength(Lines, 4);
+  Lines[0] := 'root=' + RemoveBackslash(ExpandConstant('{app}'));
+  Lines[1] := 'scope=' + Scope;
+  Lines[2] := 'by=launcher';
+  Lines[3] := 'at=' + GetDateTimeString('yyyy/mm/dd', '-', ':');
+  ForceDirectories(ExtractFileDir(Path));
+  if SaveStringsToUTF8FileWithoutBOM(Tmp, Lines, False) and (not FileExists(Path) or DeleteFile(Path)) and RenameFile(Tmp, Path) then
+    Say('the family folder recorded: ' + Lines[0] + ' (' + Scope + ')')
+  else
+    Say('the family folder could not be recorded in ' + Path);
+end;
+
+{ BattleTech in the install mode's Programs folder, or the recorded family folder; an earlier launcher's own folder
+  when the player chose it. }
 function DefaultDir(Param: String): String;
+var
+  Root: String;
 begin
   Result := ExpandConstant('{autopf}\BattleTech');
   if OldFound and (OldShape = 'launcher') and (CompareText(ExtractFileName(OldDir), OldDefaultName) <> 0) then begin
     Result := OldDir;
     Say('the earlier launcher''s folder was the player''s choice: updated in place, ' + OldDir);
+    exit;
+  end;
+  Root := RecordedRoot();
+  if Root <> '' then begin
+    Result := Root;
+    Say('the recorded family folder: ' + Root);
   end;
 end;
 
@@ -409,6 +471,7 @@ begin
     Say('this install has no mw3launcher.exe in ' + ExpandConstant('{app}') + ': nothing earlier taken over');
     exit;
   end;
+  WriteRoot();
   TakeOverOtherMode();
   if not OldFound then exit;
   if OldShape = 'launcher' then TakeOver(OldRoot, OldKey, OldDir, OldUninstaller, 'earlier BattleTech launcher')

@@ -15,7 +15,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$New,
   [Parameter(Mandatory = $true)][string]$Version,
-  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17),
   [string]$Mw3Setup,
   [string]$Mw3AppId = 'B7E5F003-1A2B-4C3D-8E4F-5A6B7C8D9E03',
   [string]$Mw3Dir,
@@ -67,6 +67,15 @@ $LinkDirs = @{
   'Pins' = (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
 }
 $LinkNames = @('BattleTech.lnk', 'MechWarrior 3.lnk', 'MechWarrior 3 Rebuild - Read me.lnk', 'BattleTech - Read me.lnk', 'BattleTech setup-cases pin.lnk')
+# The family folder's record (every Setup here writes it): saved, and put back after each case.
+$RootRecord = Join-Path $env:APPDATA 'BattleTech\battletech-root.txt'
+$RootSaved = Join-Path $Work 'saved-root.txt'
+$RootHad = Test-Path -LiteralPath $RootRecord
+if ($RootHad) { New-Item -ItemType Directory -Force $Work | Out-Null; Copy-Item -LiteralPath $RootRecord $RootSaved; $RootHash = (Get-FileHash -LiteralPath $RootRecord).Hash }
+function Restore-Root() {
+  if ($RootHad) { Copy-Item -LiteralPath $RootSaved $RootRecord -Force }
+  elseif (Test-Path -LiteralPath $RootRecord) { Remove-Item -LiteralPath $RootRecord -Force }
+}
 $Saved = Join-Path $Work 'saved-links'
 $SavedList = @()
 foreach ($k in $LinkDirs.Keys) {
@@ -157,6 +166,7 @@ function Uninstall-All() {
   # Only the folders these cases make.
   foreach ($d in $PF, $NewAll, $NewMe, $(if ($Mw3Dir) { $Mw3Dir })) { if ($d -and (Test-Path -LiteralPath $d)) { Remove-Item -LiteralPath $d -Recurse -Force } }
   Restore-Links
+  Restore-Root
 }
 function Pin-To([string]$exe) {
   New-Item -ItemType Directory -Force $LinkDirs['Pins'] | Out-Null
@@ -179,10 +189,10 @@ try {
     switch ($c) {
       1 { Log 'case 1: all users, nothing before'
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
-          Expect '1 all users' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone') }
+          Expect '1 all users' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-Recorded') }
       2 { Log 'case 2: just me, nothing before'
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
-          Expect '2 just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone') }
+          Expect '2 just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-Recorded') }
       3 { Log 'case 3: just me, then all users (one launcher left)'
           Run-Setup $SetupNew 'CURRENTUSER' '' | Out-Null
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
@@ -240,6 +250,12 @@ try {
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
           $r = Run-Setup $SetupNew '' ''
           Expect '16 2.2.0 all users to the family folder' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'asking Windows for rights') }
+      17 { Log 'case 17: the family folder recorded (a non-ASCII path, UTF-8): the Setup goes there by default, and records it again'
+          $fam = Join-Path $PF ("F{0}mily {1}n{2}code BattleTech" -f [char]0xE4, [char]0xDC, [char]0xEF)  # PowerShell 5.1 reads this file as ANSI
+          New-Item -ItemType Directory -Force (Split-Path -Parent $RootRecord) | Out-Null
+          [IO.File]::WriteAllText($RootRecord, "root=$fam`nscope=user`nby=mw3`nat=2026-11-28`n", (New-Object Text.UTF8Encoding $false))
+          $r = Run-Setup $SetupNew 'CURRENTUSER' ''
+          Expect '17 recorded family folder' @('-Hive', 'HKCU', '-Dir', $fam, '-Version', $Version, '-Desktop', '-Recorded', '-SetupLog', $r.Log, '-LogText', 'the recorded family folder') }
       14 { Log 'case 14: no mode asked: only for me, the default'
           $r = Run-Setup $SetupNew '' ''
           Expect '14 default is just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone') }
@@ -268,6 +284,8 @@ try {
     $f = Join-Path $LinkDirs[$s.Dir] $s.Name
     if (-not (Test-Path -LiteralPath $f) -or (Get-FileHash -LiteralPath $f).Hash -ne $s.Hash) { $bad += "$($s.Dir)\$($s.Name)" }
   }
+  if ($RootHad -and (Get-FileHash -LiteralPath $RootRecord).Hash -ne $RootHash) { $bad += 'battletech-root.txt' }
+  if (-not $RootHad -and (Test-Path -LiteralPath $RootRecord)) { $bad += 'battletech-root.txt (left behind)' }
   if ($bad.Count) { Log "SHORTCUTS NOT PUT BACK: $($bad -join ', ') (copies in $Saved)" } else { Log "shortcuts put back: $($SavedList.Count), byte for byte" }
   $RealAfter = Real-State
   if (Compare-Object @($RealBefore) @($RealAfter)) { Log 'THE REAL INSTALL CHANGED:'; Compare-Object @($RealBefore) @($RealAfter) | ForEach-Object { Log "  $($_.SideIndicator) $($_.InputObject)" } }

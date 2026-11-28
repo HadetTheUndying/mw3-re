@@ -11,6 +11,7 @@
 #   check_install.ps1 ... -AloneKept <MW3 alone's folder>          (its launcher gone, its shortcuts to mw3.exe)
 #   check_install.ps1 ... -Mw3AppId <guid> -Mw3Dir <folder>        (the chain: MechWarrior 3's own registration)
 #   check_install.ps1 ... -OtherKept      (a just-me Setup over an all-users copy: that copy stays)
+#   check_install.ps1 ... -Recorded       (the family folder's record names -Dir, scope by -Hive)
 # -LauncherAppId / -SharedAppId: the GUIDs (no braces) a test build was made with (/DLauncherAppId= /DSharedAppId=).
 param(
   [string]$LauncherAppId = '5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3',
@@ -20,6 +21,7 @@ param(
   [string]$Version,
   [switch]$Desktop,
   [switch]$OtherKept,
+  [switch]$Recorded,
   [switch]$OldGone,
   [string]$OldDirGone,
   [string]$OldDir,
@@ -106,6 +108,17 @@ if ($Dir) {
   if ($Version) {
     Add-Check "starts and says its version ($Version)" { param($v) (Version-Of "$Dir\mw3launcher.exe") -like "*$v*" } $Version "$Version-wrong"
   }
+}
+if ($Recorded) {
+  # %APPDATA%\BattleTech\battletech-root.txt (UTF-8 key=value; the kit's DESIGN.md, The family folder).
+  function Record-Says([string]$key) {
+    $f = Join-Path $env:APPDATA 'BattleTech\battletech-root.txt'
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    foreach ($l in [IO.File]::ReadAllLines($f, [Text.Encoding]::UTF8)) { if ($l.StartsWith("$key=")) { return $l.Substring($key.Length + 1) } }
+    return $null
+  }
+  $scope = if ($Hive -eq 'HKLM') { 'all' } else { 'user' }
+  Add-Check 'the family folder recorded (root, scope)' { param($d) (Same (Record-Says 'root') $d) -and ((Record-Says 'scope') -eq $scope) } $Dir "$Dir-wrong"
 }
 if ($Portable) {
   Add-Check 'portable: no uninstaller, no registration at it' { param($n) (@(Get-ChildItem -LiteralPath $Dir -Filter 'unins*.exe' -ErrorAction SilentlyContinue).Count + @('HKLM', 'HKCU' | Where-Object { Same (Reg-Dir $_ $LauncherAppId) $Dir }).Count) -eq $n } 0 1
