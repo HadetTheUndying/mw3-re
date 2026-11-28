@@ -3944,6 +3944,7 @@ TEST(whats_new_lands_once_after_an_update) {
   EXPECT(!u::land_on_whats_new("pm-v1.3.0", "pm-v1.2.0"));  // an older copy linked
 }
 
+#if !defined(_WIN32)  // a shell-script game, posix helpers (has, the program runner)
 // Through the launcher: Inception installed at chi-v1.0.0, its page last seen at chi-v0.9.0, a release list with
 // chi-v1.1.0 newer. The gear lands on WHAT'S NEW (the update to 1.0.0), showing 1.1.0's notes over nothing else
 // (an update waiting: the versions after the installed one), and seen.txt now says 1.0.0. Opened again, it does
@@ -4005,3 +4006,4 @@ TEST(sdl_program_launcher_whats_new_after_an_update) {
   for (const char* k : {"MW3_GAMES_API", "MW3_GAMES_DIR", "MW3_GAME_BIN", "MW3_MW1_BIN", "MW3_MW1R_BIN", "MW3_CHI_BIN", "MW3_CHIRM_BIN"}) unsetenv(k);
   EXPECT(b_ok && !has(b, "WHAT'S NEW, updated") && has(b, "screen game: GAME FILES"));
 }
+#endif
