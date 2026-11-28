@@ -15,7 +15,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$New,
   [Parameter(Mandatory = $true)][string]$Version,
-  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
+  [int[]]$Cases = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
   [string]$Mw3Setup,
   [string]$Mw3AppId = 'B7E5F003-1A2B-4C3D-8E4F-5A6B7C8D9E03',
   [string]$Mw3Dir,
@@ -131,6 +131,7 @@ function Run-Setup([string]$exe, [string]$mode, [string]$dir) {
   $script:n++
   $log = Join-Path $Work ("setup-{0:D2}.log" -f $script:n)
   $line = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /$mode /LOG=`"$log`""
+  if (-not $mode) { $line = $line.Replace(' / ', ' ') }  # no mode given: the Setup's own default
   if ($dir) { $line += " /DIR=`"$dir`"" }
   $p = Start-Process -FilePath $exe -ArgumentList $line -Wait -PassThru
   Log "  ran $(Split-Path -Leaf (Split-Path -Parent $exe)) /$mode$(if ($dir) { " /DIR=$dir" }): exit $($p.ExitCode), log $log"
@@ -226,6 +227,25 @@ try {
           New-Item -ItemType Directory -Force $into | Out-Null
           & tar -x -f $zip.FullName -C $into
           Expect '13 portable layout' @('-Hive', 'None', '-Dir', (Join-Path $into 'BattleTech'), '-Version', $Version, '-Portable') }
+      14 { Log 'case 14: no mode asked: only for me, the default'
+          $r = Run-Setup $SetupNew '' ''
+          Expect '14 default is just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone') }
+      15 { Log 'case 15: the uninstaller leaves the games'' subfolders (and so the folder)'
+          Run-Setup $SetupNew 'CURRENTUSER' '' | Out-Null
+          $game = Join-Path $NewMe 'MechWarrior 3'
+          New-Item -ItemType Directory -Force (Join-Path $game 'install') | Out-Null
+          Copy-Item (Join-Path $NewMe 'mw3launcher.exe') (Join-Path $game 'mw3.exe')
+          'a game file' | Set-Content (Join-Path $game 'install\MECH3.ZBD')
+          $u = ((Get-ItemProperty "HKCU:\$Uninstall\{$TL}_is1").UninstallString).Trim('"')
+          Start-Process -FilePath $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait | Out-Null
+          for ($i = 0; $i -lt 120 -and (Test-Path "HKCU:\$Uninstall\{$TL}_is1"); $i++) { Start-Sleep -Milliseconds 500 }
+          $ok = (-not (Test-Path "HKCU:\$Uninstall\{$TL}_is1")) -and -not (Test-Path (Join-Path $NewMe 'mw3launcher.exe')) -and
+                (Test-Path (Join-Path $game 'mw3.exe')) -and (Test-Path (Join-Path $game 'install\MECH3.ZBD'))
+          # The break: the same test on the launcher's own file, which the uninstaller did remove.
+          $broken = Test-Path (Join-Path $NewMe 'mw3launcher.exe')
+          Log "    launcher removed, game subfolder kept: $ok; break (the launcher's exe still there) caught: $(-not $broken)"
+          $script:results += [pscustomobject]@{ Case = '15 uninstall keeps games'; Ok = ($ok -and -not $broken) }
+          Log ("  15 uninstall keeps games: {0}" -f $(if ($ok -and -not $broken) { 'PASS' } else { 'FAIL' })) }
     }
   }
 } finally {

@@ -1,7 +1,9 @@
 ; The launcher's Windows installer for players: Inno Setup (jrsoftware.org, free), built by
 ; tools\windows\package.cmd from the package folder it has just made:
 ;   iscc /DAppVersion=<git describe> /DDist=<the package folder> /O<out dir> tools\windows\installer.iss
-; It installs to Program Files\BattleTech (or the user's own Programs\BattleTech for "only for me") with a
+; It installs to the BattleTech family folder: the user's own Programs\BattleTech by default ("only for me"), or
+; Program Files\BattleTech for all users (2026-11-28: one folder holding the launcher and a subfolder per game,
+; program and install\ together, so a game installed on its own and by the launcher are one copy). With a
 ; Start-menu shortcut (a desktop one ticked by default) and an uninstaller. The launcher writes nothing there: the
 ; player's settings, saves and logs live in %APPDATA%\BattleTech, the games it downloads in
 ; %LOCALAPPDATA%\BattleTech\games (or where the player put them); the uninstaller leaves both alone. No file of the
@@ -60,9 +62,9 @@ DefaultDirName={code:DefaultDir}
 DisableDirPage=no
 DefaultGroupName=BattleTech
 DisableProgramGroupPage=yes
-; Program Files needs administrator rights; a player without them can pick
-; "only for me" (the user's own Programs folder) in the first dialog.
-PrivilegesRequired=admin
+; "Only for me" by default (the user's own Programs folder, no administrator rights); "all users" (Program Files)
+; in the first dialog. An upgrade keeps the mode it was installed in.
+PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -122,7 +124,8 @@ Name: "{autodesktop}\{#Shortcut}"; Filename: "{app}\mw3launcher.exe"; WorkingDir
 Filename: "{app}\mw3launcher.exe"; Description: "{cm:LaunchProgram,{#Shortcut}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Only what the installer put in {app}; %APPDATA%\BattleTech and the games stay.
+; Only what the installer put in {app}: the games' own subfolders there (each game's program and install\, put by
+; the launcher or by the game's own Setup) stay, and so does the folder then; %APPDATA%\BattleTech stays too.
 Type: dirifempty; Name: "{app}"
 
 [Messages]

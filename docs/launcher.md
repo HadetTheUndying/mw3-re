@@ -1766,8 +1766,12 @@ program files are replaced.
 Until 2.3.0 the launcher's Windows Setup and MechWarrior 3 alone's (mech3-re) shared one AppId,
 `{920C98A6-550D-41A3-839E-540B93B8F40D}`, and the folder `Program Files\MechWarrior 3 Rebuild`: either one
 installed over the other (install-matrix.md, row 2). From 2.3.0 each has its own. The launcher's is
-`{5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3}`, named "BattleTech launcher", in `Program Files\BattleTech` (or
-the player's own `Programs\BattleTech` for "only for me"); MechWarrior 3 alone's is
+`{5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3}`, named "BattleTech launcher", in the BattleTech family folder: the
+player's own `%LOCALAPPDATA%\Programs\BattleTech` by default ("only for me", no administrator rights;
+`PrivilegesRequired=lowest`), or `Program Files\BattleTech` for all users. The family folder holds the launcher
+and one subfolder per game (its program and `install\`), so a game installed on its own and the same game
+installed by the launcher are one copy; the launcher's uninstaller removes only its own files, so the games'
+subfolders and the folder stay (`dirifempty`); MechWarrior 3 alone's is
 `{8C7000EA-0732-4C93-ACD2-A39F84FC8CCD}` (mech3-re). The old AppId retires. Each new Setup reads the old registration once and takes only its
 own shape (`tools/windows/installer.iss`, [Code]):
 
@@ -1802,10 +1806,10 @@ passes. Test builds take `/DLauncherAppId=` and `/DSharedAppId=` (stand-ins, so 
 on the reference PC is never touched) and `/DFailForTest` (fails after its files). The cases: all users, just
 me, a mode switch, a self-update, the portable copy, a forced failure, and the chain (a 1.8.2 alone install,
 its launcher's update to this one, then MechWarrior 3 alone's new Setup: one MW3 registration and one launcher
-registration, both working). `tools/windows/setup_cases.ps1` runs the headless ones (13 cases: fresh in
-each mode, both mode switches, the old launcher moved in each mode and updated in place, 1.2.4's shape, MechWarrior 3
+registration, both working). `tools/windows/setup_cases.ps1` runs the headless ones (15 cases: fresh in
+each mode and with none asked, both mode switches, the old launcher moved in each mode and updated in place, 1.2.4's shape, MechWarrior 3
 alone handed back with and without rights, the forced failure, the chain with MechWarrior 3's new Setup, the
-portable zip's layout), every Setup built there with stand-in AppIds, the old ones from git (the launcher's before
+portable zip's layout, the uninstaller leaving a game's subfolder), every Setup built there with stand-in AppIds, the old ones from git (the launcher's before
 2.3.0, MechWarrior 3 alone 1.8.2's) and installed into a scratch folder named like the old default. The shortcuts
 of the names the Setups use are saved first and put back byte for byte after every case, and the real
 MechWarrior 3 Rebuild folder and registration are compared before and after. The self-update and the portable
