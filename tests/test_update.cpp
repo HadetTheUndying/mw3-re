@@ -505,7 +505,7 @@ TEST(games_catalog_refuses_bad_entries) {
   EXPECT(!u::parse_catalog("[]", &c, &why) && why == "not a catalog (an object)");
 }
 
-// The release names from launcher 2.3.0 (2026-11-28, kit DESIGN.md Release file names): a game's `files` asked first,
+// The release names from launcher 2.3.0 (2026-11-28, docs/launcher.md Release file names): a game's `files` asked first,
 // "{version}" its tag less the prefix, its `assets` (the names launchers up to 2.2.0 read) after; a bad `files` refuses
 // the built-in catalog and is left out of a fetched one, the game kept with its `assets`.
 namespace {

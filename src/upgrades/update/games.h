@@ -37,7 +37,7 @@ struct CatalogGame {
   std::string tag_prefix;   // "pm-v": its tags are this and X.Y.Z
   std::string program;      // its program's file name without .exe: "mw3pm"
   std::string asset[3];     // each Platform's file in a release, "{tag}" standing for the tag
-  // "files" (2026-11-28, launcher 2.3.0, kit DESIGN.md Release file names): the release names from then on, each
+  // "files" (2026-11-28, launcher 2.3.0, docs/launcher.md Release file names): the release names from then on, each
   // Platform's and the Windows Setup's, "{version}" standing for X.Y.Z (the tag less its prefix) or "{tag}" for the
   // tag; asked first, `asset` the fallback. Empty: none. A separate key, as every launcher up to 2.2.0 drops an entry
   // whose `assets` lacks {tag}.
