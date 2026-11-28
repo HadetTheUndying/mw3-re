@@ -166,7 +166,7 @@ function Pin-To([string]$exe) {
 $results = @()
 function Expect([string]$name, [string[]]$checkArgs) {
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-LauncherAppId', $TL, '-SharedAppId', $TS, '-Breaks') + $checkArgs
-  $out = & powershell @a
+  $ErrorActionPreference = 'Continue'; $out = & powershell @a 2>&1; $ErrorActionPreference = 'Stop'
   $code = $LASTEXITCODE
   $out | ForEach-Object { Log "    $_" }
   $script:results += [pscustomobject]@{ Case = $name; Ok = ($code -eq 0) }
@@ -232,7 +232,7 @@ try {
           $zip = Get-ChildItem -LiteralPath (Split-Path -Parent (Split-Path -Parent $New)) -Filter "MW3-Rebuild-*-win64.zip" | Select-Object -First 1
           $into = Join-Path $PF 'portable'
           New-Item -ItemType Directory -Force $into | Out-Null
-          & tar -x -f $zip.FullName -C $into
+          $ErrorActionPreference = 'Continue'; & tar -x -f $zip.FullName -C $into 2>&1 | Out-Null; $ErrorActionPreference = 'Stop'
           Expect '13 portable layout' @('-Hive', 'None', '-Dir', (Join-Path $into 'BattleTech'), '-Version', $Version, '-Portable') }
       16 { Log 'case 16: 2.2.0''s path: the launcher before 2.3.0 for all users, then the new Setup with no mode asked (only for me): the old one removed through the UAC prompt'
           Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
