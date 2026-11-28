@@ -94,7 +94,9 @@ Copy-Item (Join-Path $Here 'mw3.ico') $Iss
 Copy-Item (Join-Path $Here 'installer.iss') (Join-Path $Iss 'new.iss')
 # The launcher's Setup before 2.3.0 and MechWarrior 3 alone 1.8.2's, their AppId the stand-in.
 function From-Git([string]$ref, [string]$to) {
+  $ErrorActionPreference = 'Continue'
   $text = & git -C $Repo show "${ref}:tools/windows/installer.iss"
+  $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE) { throw "git show ${ref} failed" }
   ($text -join "`r`n").Replace($RealShared, $TS) | Set-Content -LiteralPath $to -Encoding UTF8
 }
@@ -114,8 +116,11 @@ $DistOld = Dist 'old' @()
 $Dist124 = Dist '124' @('mw3.exe', 'mw3pm.exe')
 $DistAlone = Dist 'alone' @('mw3.exe')
 function Build([string]$iss, [string]$out, [string[]]$defs) {
+  New-Item -ItemType Directory -Force $out | Out-Null
   $a = @('/Qp', "/O$out") + $defs + @((Join-Path $Iss $iss))
+  $ErrorActionPreference = 'Continue'  # iscc's stderr lines are not failures; its exit code says
   $said = & $Iscc @a 2>&1
+  $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE) { $said | ForEach-Object { Write-Host $_ }; throw "iscc $iss failed ($LASTEXITCODE)" }
   return (Get-ChildItem -LiteralPath $out -Filter *.exe | Select-Object -First 1).FullName
 }
