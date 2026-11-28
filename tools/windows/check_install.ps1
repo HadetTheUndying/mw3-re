@@ -143,19 +143,19 @@ if ($Mw3AppId) {
   }
 }
 
-$failed = 0
-$unbroken = 0
+$nFailed = 0
+$nUnbroken = 0
 foreach ($c in $checks) {
   $ok = $false
   try { $ok = [bool](& $c.Test $c.Right) } catch { Write-Output "  ($($_.Exception.Message))" }
-  if ($ok) { Write-Output "ok    $($c.Name)" } else { Write-Output "FAIL  $($c.Name)"; $failed++ }
+  if ($ok) { Write-Output "ok    $($c.Name)" } else { Write-Output "FAIL  $($c.Name)"; $nFailed++ }
   if ($Breaks) {
     $bad = $false
     try { $bad = [bool](& $c.Test $c.Wrong) } catch { $bad = $false }
-    if ($bad) { Write-Output "UNBROKEN  $($c.Name): passes with '$($c.Wrong)' too"; $unbroken++ }
+    if ($bad) { Write-Output "UNBROKEN  $($c.Name): passes with '$($c.Wrong)' too"; $nUnbroken++ }
     else { Write-Output "  break caught: $($c.Name)" }
   }
 }
-Write-Output ("{0} checks, {1} failed{2}" -f $checks.Count, $failed, $(if ($Breaks) { ", $unbroken passed a wrong expectation" } else { '' }))
-if ($failed -or $unbroken) { exit 1 }
+Write-Output ("{0} checks, {1} failed{2}" -f $checks.Count, $nFailed, $(if ($Breaks) { ", $nUnbroken passed a wrong expectation" } else { '' }))
+if ($nFailed -or $nUnbroken) { exit 1 }
 exit 0

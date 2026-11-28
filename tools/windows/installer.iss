@@ -30,8 +30,8 @@
   #error Give /DDist=<the package folder> (package.cmd does).
 #endif
 #ifndef Stem
-  ; MW3-Rebuild, the name the launcher's updater takes (every earlier launcher looks for MW3-Rebuild-Setup-*.exe)
-  #define Stem "MW3-Rebuild"
+  ; BattleTech-Launcher from 2.3.0 (MW3-Rebuild before: the release carries old-name copies once for 2.2.0's updater)
+  #define Stem "BattleTech-Launcher"
 #endif
 #ifndef LauncherAppId
   #define LauncherAppId "5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3"
@@ -239,9 +239,12 @@ begin
   end;
 end;
 
+{ A real copy failure, as a full disk or a file in use would give: a folder where the file goes. Inno's own error
+  then (Abort under /SUPPRESSMSGBOXES) rolls the install back; an exception here would only be logged. }
 procedure FailForTest();
 begin
-  RaiseException('FailForTest: the install fails after its files, as a check asked');
+  Say('FailForTest: a folder put where fail-for-test.txt goes, so its copy fails');
+  ForceDirectories(ExpandConstant('{app}\fail-for-test.txt\in-the-way'));
 end;
 
 { The old registration's hive writable by this install: the machine's needs administrator rights. }
@@ -259,10 +262,7 @@ begin
   try
     Shell := CreateOleObject('WScript.Shell');
     S := Shell.CreateShortcut(Lnk);
-    if CompareText(S.TargetPath, From) <> 0 then begin
-      Say('shortcut ' + Lnk + ' goes to ' + S.TargetPath + ': left alone');
-      exit;
-    end;
+    if CompareText(S.TargetPath, From) <> 0 then exit;  { not ours: left alone, unlogged }
     S.TargetPath := To_;
     S.WorkingDirectory := ExtractFileDir(To_);
     S.Save;
@@ -404,6 +404,11 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then exit;
+  { Nothing taken over unless this install is really in place. }
+  if not FileExists(ExpandConstant('{app}\mw3launcher.exe')) then begin
+    Say('this install has no mw3launcher.exe in ' + ExpandConstant('{app}') + ': nothing earlier taken over');
+    exit;
+  end;
   TakeOverOtherMode();
   if not OldFound then exit;
   if OldShape = 'launcher' then TakeOver(OldRoot, OldKey, OldDir, OldUninstaller, 'earlier BattleTech launcher')
