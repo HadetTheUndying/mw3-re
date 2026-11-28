@@ -2765,7 +2765,11 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
   }
   const upgrades::update::Asset* portable = sdlfe::self_asset(r);
   unsetenv("MW3_UPDATE_PORTABLE");
+#if defined(_WIN32)  // the test's own folder has no unins*.exe, so it is a portable copy too: the platform's file asked directly
+  const upgrades::update::Asset* usual = upgrades::update::platform_asset(r, upgrades::update::this_platform());
+#else
   const upgrades::update::Asset* usual = sdlfe::self_asset(r);
+#endif
   EXPECT(portable && portable->name == "MW3-Rebuild-9.0.0-win64.zip" && usual && usual->name != portable->name);
   if (!check::failures) fs::remove_all(dir, ec);
 }
