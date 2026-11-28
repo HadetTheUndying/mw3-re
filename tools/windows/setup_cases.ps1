@@ -11,6 +11,11 @@
 # MechWarrior 3 alone's Setup installs in place in the old alone folder it finds by the old shared key (-Mw3Dir,
 # the stand-in 1.8.2 folder unless given).
 # Run it from the checkout (tools\windows is found beside it), in an administrator shell (the all-users cases).
+# Cases 18 to 20 open the launcher's window (its self-update through UPDATE, the portable copy's update while it
+# runs, a kit game's output redirect): run them in the desktop session (a one-off scheduled task at the highest run
+# level, -Cases 18,19,20 -KitStub <kit_stub.exe built from kit_stub.c>), never over ssh. They use file:// fixtures
+# only (no network): the update lists, an unsigned SHA256SUMS a stand-in sources.json allows, no catalog, counts to
+# a closed local port. MW3_UPDATE_SETUP_ARGS runs the downloaded Setup silent (a player's shows its pages).
 param(
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$New,
@@ -20,7 +25,8 @@ param(
   [string]$Mw3AppId = 'B7E5F003-1A2B-4C3D-8E4F-5A6B7C8D9E03',
   [string]$Mw3Dir,
   [string]$Iscc = 'iscc',
-  [string]$AloneIss  # MechWarrior 3 alone 1.8.2's installer.iss, where the checkout has no v1.8.2 tag (mech3-re's)
+  [string]$AloneIss,  # MechWarrior 3 alone 1.8.2's installer.iss, where the checkout has no v1.8.2 tag (mech3-re's)
+  [string]$KitStub    # case 20's stand-in kit game (kit_stub.exe)
 )
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -183,6 +189,63 @@ function Expect([string]$name, [string[]]$checkArgs) {
   Log ("  {0}: {1}" -f $name, $(if ($code -eq 0) { 'PASS' } else { 'FAIL' }))
 }
 
+# --- The window cases' pieces (18 to 20) -------------------------------------------------------------------
+$Utf8 = New-Object Text.UTF8Encoding $false
+function File-Url([string]$path) { return 'file:///' + ($path -replace '\\', '/') }
+# A release list (one release, `tag`) of the files in <w>\pkg, their SHA256SUMS unsigned, and a sources.json whose
+# unsigned_sums allows that of <w>'s lists only; its keys the shipped ones, its catalog nowhere.
+function Update-Fixture([string]$w, [string]$tag, [string[]]$names) {
+  $pkg = Join-Path $w 'pkg'
+  $sums = ($names | ForEach-Object { '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg $_)).Hash.ToLower(), $_ }) -join "`n"
+  [IO.File]::WriteAllText((Join-Path $pkg 'SHA256SUMS'), "$sums`n", $Utf8)
+  $assets = @($names | ForEach-Object { [ordered]@{ name = $_; size = (Get-Item -LiteralPath (Join-Path $pkg $_)).Length; browser_download_url = (File-Url (Join-Path $pkg $_)) } })
+  $assets += [ordered]@{ name = 'SHA256SUMS'; browser_download_url = (File-Url (Join-Path $pkg 'SHA256SUMS')) }
+  $list = @([ordered]@{ tag_name = $tag; draft = $false; prerelease = $false; body = 'x'; assets = $assets })
+  [IO.File]::WriteAllText((Join-Path $w 'update.json'), (ConvertTo-Json -InputObject $list -Depth 6), $Utf8)
+  $keys = (Get-Content -Raw -LiteralPath (Join-Path $New 'assets\launcher\sources.json') | ConvertFrom-Json).keys
+  $src = [ordered]@{ sources = 1; catalog = @('file:///nowhere/catalog.json'); keys = @($keys); unsigned_sums = @((File-Url $w) + '/') }
+  [IO.File]::WriteAllText((Join-Path $w 'sources.json'), (ConvertTo-Json -InputObject $src -Depth 4), $Utf8)
+  return [pscustomobject]@{ Api = (File-Url (Join-Path $w 'update.json')); Sources = (Join-Path $w 'sources.json') }
+}
+# The launcher started with its window (--write-dir wd), the games' lists empty fixtures, no catalog fetched, counts to
+# a closed port, plus `envs`; stopped by its id after `secs`. Its log: <wd>\mw3launcher.log.
+function Run-Launcher([string]$exe, [string]$w, [string]$wd, [hashtable]$envs, [int]$secs) {
+  New-Item -ItemType Directory -Force $wd, (Join-Path $w 'api'), (Join-Path $w 'games') | Out-Null
+  foreach ($repo in 'mech3-re', 'mech3-pm-re', 'mech1-remake-re', 'mech1-re', 'inception-re', 'inception-remake-re', 'revenge-re') {
+    [IO.File]::WriteAllText((Join-Path $w "api\$repo.json"), '[]', $Utf8)
+  }
+  $all = @{ MW3_GAMES_API = (File-Url (Join-Path $w 'api')) + '/{repo}.json'; MW3_GAMES_DIR = (Join-Path $w 'games'); MW3_CATALOG_START = 'none'
+            MW3_NO_IMPORT = '1'; MW3_COUNTS_TO = 'http://127.0.0.1:9/hit' }
+  foreach ($k in $envs.Keys) { $all[$k] = $envs[$k] }
+  foreach ($k in $all.Keys) { [Environment]::SetEnvironmentVariable($k, $all[$k], 'Process') }
+  $timedOut = $false
+  try {
+    $p = Start-Process -FilePath $exe -ArgumentList "--write-dir `"$wd`" --window 640x480 --nosound" -PassThru
+    $null = $p.Handle  # the exit code kept
+    if (-not $p.WaitForExit($secs * 1000)) { Stop-Process -Id $p.Id -Force; $timedOut = $true }
+  } finally { foreach ($k in $all.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') } }
+  $log = Join-Path $wd 'mw3launcher.log'
+  $text = if (Test-Path -LiteralPath $log) { Get-Content -Raw -Encoding UTF8 -LiteralPath $log } else { '' }
+  Log "  ran $exe$(if ($timedOut) { ': timed out, stopped' } else { ": exit $($p.ExitCode)" }), log $log"
+  return [pscustomobject]@{ Code = $p.ExitCode; TimedOut = $timedOut; Log = $text }
+}
+function Wait-For([scriptblock]$done, [int]$secs) {
+  for ($i = 0; $i -lt $secs * 2; $i++) { if (& $done) { return $true }; Start-Sleep -Milliseconds 500 }
+  return $false
+}
+# A case's own checks: each a name and a value that must be true. Their breaks are the same checks judged where they
+# must fail (case 19: before the update; case 20: the other run), each listed as a check of its own.
+function Expect-All([string]$name, [System.Collections.Specialized.OrderedDictionary]$checks, [string]$logText) {
+  $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
+  foreach ($k in $checks.Keys) { Log ("    {0}: {1}" -f $k, $(if ($checks[$k]) { 'yes' } else { 'NO' })) }
+  if ($bad.Count -and $logText) {
+    $logText -split "`n" | Where-Object { $_ -match 'update|Setup|portable|started|stopped|focus|\| ' } | Select-Object -First 40 | ForEach-Object { Log "      $_" }
+  }
+  $ok = ($bad.Count -eq 0)
+  $script:results += [pscustomobject]@{ Case = $name; Ok = $ok }
+  Log ("  {0}: {1}" -f $name, $(if ($ok) { 'PASS' } else { 'FAIL' }))
+}
+
 try {
   foreach ($c in $Cases) {
     Uninstall-All
@@ -256,6 +319,107 @@ try {
           [IO.File]::WriteAllText($RootRecord, "root=$fam`nscope=user`nby=mw3`nat=2026-11-28`n", (New-Object Text.UTF8Encoding $false))
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
           Expect '17 recorded family folder' @('-Hive', 'HKCU', '-Dir', $fam, '-Version', $Version, '-Desktop', '-Recorded', '-SetupLog', $r.Log, '-LogText', 'the recorded family folder') }
+      18 { Log 'case 18 (window): the launcher before 2.3.0 updates itself through UPDATE: the new Setup downloaded, checked against SHA256SUMS, started (silent here) as the launcher quits; the old one moved to the family folder'
+          Run-Setup $SetupOld 'CURRENTUSER' $OldDefault | Out-Null
+          $w = Join-Path $Work 'w18'
+          New-Item -ItemType Directory -Force (Join-Path $w 'pkg') | Out-Null
+          $names = @('BattleTech-Launcher-Setup-9.0.0.exe', 'MW3-Rebuild-Setup-9.0.0.exe')  # the new name, and 2.2.0's copy
+          foreach ($nm in $names) { Copy-Item $SetupNew (Join-Path $w "pkg\$nm") }
+          $fx = Update-Fixture $w 'v9.0.0' $names
+          $slog = Join-Path $Work 'setup-w18.log'
+          $r = Run-Launcher (Join-Path $OldDefault 'mw3launcher.exe') $w (Join-Path $w 'wd') @{
+            MW3_UPDATE_API = $fx.Api; MW3_SOURCES_FILE = $fx.Sources; MW3_LAUNCHER_UPDATE_GO = '1'; MW3_LAUNCHER_NAV = 'next,prev,prev,press'
+            MW3_UPDATE_SETUP_ARGS = "/VERYSILENT`n/SUPPRESSMSGBOXES`n/NORESTART`n/LOG=$slog" } 120
+          $setupDone = Wait-For { (Test-Path -LiteralPath $slog) -and (Select-String -LiteralPath $slog -SimpleMatch 'Log closed.' -Quiet) } 240
+          Log "    the Setup's log: $slog (ended: $setupDone)"
+          Expect-All '18 self-update through UPDATE (the launcher''s side)' ([ordered]@{
+            'quit by itself' = (-not $r.TimedOut) -and $r.Code -eq 0
+            'CHECK FOR UPDATES pressed' = $r.Log.Contains('focus CHECK FOR UPDATES')
+            'the newer launcher found' = $r.Log.Contains('UPDATE AVAILABLE 9.0.0')
+            'the Setup started with its 4 arguments' = $r.Log.Contains('the Setup started with 4 arguments')
+            'the new Setup said running' = $r.Log.Contains('The new Setup is running')
+            'the Setup ran to its end' = $setupDone }) $r.Log
+          Expect '18 self-update through UPDATE (the install)' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault) }
+      19 { Log 'case 19 (window): the portable copy updates itself through UPDATE while it runs: the zip''s files renamed in, the running ones set aside and listed, a game''s folder beside it untouched; the next start removes the listed ones only'
+          $zip = "$(Split-Path -Parent $New).zip"
+          $into = Join-Path $PF 'portable'
+          $w = Join-Path $Work 'w19'
+          New-Item -ItemType Directory -Force $into, (Join-Path $w 'pkg'), (Join-Path $w 'src') | Out-Null
+          $ErrorActionPreference = 'Continue'
+          & tar -x -f $zip -C $into 2>&1 | Out-Null
+          & tar -x -f $zip -C (Join-Path $w 'src') 2>&1 | Out-Null
+          $ErrorActionPreference = 'Stop'
+          $copy = Join-Path $into 'BattleTech'
+          $game = Join-Path $copy 'MechWarrior 3'
+          New-Item -ItemType Directory -Force (Join-Path $game 'install') | Out-Null
+          [IO.File]::WriteAllText((Join-Path $game 'rebuild-game-folder.txt'), 'mw3', $Utf8)
+          [IO.File]::WriteAllText((Join-Path $game 'install\SDL3.dll.update-old'), 'the game''s', $Utf8)
+          # The release's zip: this package's files and one more, so the update is seen.
+          [IO.File]::WriteAllText((Join-Path $w 'src\BattleTech\update-marker.txt'), 'from 9.0.0', $Utf8)
+          $name = 'BattleTech-Launcher-9.0.0-win64.zip'
+          $ErrorActionPreference = 'Continue'; & tar -a -c -f (Join-Path $w "pkg\$name") -C (Join-Path $w 'src') BattleTech 2>&1 | Out-Null; $ErrorActionPreference = 'Stop'
+          $fx = Update-Fixture $w 'v9.0.0' @($name)
+          $exe = Join-Path $copy 'mw3launcher.exe'
+          $list = Join-Path $copy '.launcher-update-old.txt'
+          # The breaks: before the update, the checks of its result fail.
+          $before = [ordered]@{
+            'break: no new file before' = -not (Test-Path -LiteralPath (Join-Path $copy 'update-marker.txt'))
+            'break: no aside before' = -not (Test-Path -LiteralPath "$exe.update-old")
+            'break: no list before' = -not (Test-Path -LiteralPath $list) }
+          $r = Run-Launcher $exe $w (Join-Path $w 'wd') @{
+            MW3_UPDATE_API = $fx.Api; MW3_SOURCES_FILE = $fx.Sources; MW3_LAUNCHER_UPDATE_GO = '1'; MW3_LAUNCHER_NAV = 'next,prev,prev,press'
+            MW3_UPDATE_NO_RESTART = '1'; MW3_LAUNCHER_FRAMES = '900' } 120
+          $listed = if (Test-Path -LiteralPath $list) { Get-Content -LiteralPath $list } else { @() }
+          $gameKept = { ((Get-Content -Raw -LiteralPath (Join-Path $game 'rebuild-game-folder.txt')) -eq 'mw3') -and ((Get-Content -Raw -LiteralPath (Join-Path $game 'install\SDL3.dll.update-old')) -eq 'the game''s') }
+          Expect-All '19 portable update while running' ([ordered]@{
+            'ended (its frames)' = -not $r.TimedOut
+            'replaced in place' = $r.Log.Contains('a portable copy at') -and $r.Log.Contains('files put in place')
+            'the new file there' = (Test-Path -LiteralPath (Join-Path $copy 'update-marker.txt'))
+            'the running exe set aside and listed' = ($listed -contains 'mw3launcher.exe.update-old') -and (Test-Path -LiteralPath "$exe.update-old")
+            'only asides listed' = (@($listed | Where-Object { $_ -notlike '*.update-old*' }).Count -eq 0)
+            'the game folder kept' = (& $gameKept)
+            'no staging left' = -not (Test-Path -LiteralPath (Join-Path $copy '.launcher-update'))
+            'break: the new file was not there before' = $before['break: no new file before']
+            'break: the aside was not there before' = $before['break: no aside before']
+            'break: the list was not there before' = $before['break: no list before'] }) $r.Log
+          # The next start (no update asked, another write dir): the listed asides go, nothing else.
+          $r2 = Run-Launcher $exe $w (Join-Path $w 'wd2') @{ MW3_UPDATE_API = $fx.Api; MW3_SOURCES_FILE = $fx.Sources; MW3_LAUNCHER_FRAMES = '120' } 90
+          $leftAsides = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Filter '*.update-old*' | Where-Object { $_.FullName -notlike "$game\*" })
+          Expect-All '19 the next start' ([ordered]@{
+            'started and ended' = -not $r2.TimedOut
+            'said removed' = $r2.Log.Contains('files the last update replaced, removed')
+            'the asides gone' = ($leftAsides.Count -eq 0)
+            'the list gone' = -not (Test-Path -LiteralPath $list)
+            'the game folder kept' = (& $gameKept)
+            'the new file still there' = (Test-Path -LiteralPath (Join-Path $copy 'update-marker.txt')) }) $r2.Log }
+      20 { if (-not $KitStub) { Log 'case 20: skipped (no -KitStub)'; continue }
+          Log 'case 20 (window): a kit game''s output to <key>-output.log in the write dir; failing at its start, its last line on the status line, its game files offered'
+          $w = Join-Path $Work 'w20'
+          foreach ($fails in 1, 0) {
+            $wd = Join-Path $w "wd$fails"
+            New-Item -ItemType Directory -Force (Join-Path $wd 'music') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $wd 'music\track02.wav'), 'x', $Utf8)
+            $r = Run-Launcher (Join-Path $New 'mw3launcher.exe') $w $wd @{
+              MW3_CHI_BIN = $KitStub; MW3_LAUNCHER_FRAMES = '400'; MW3_LAUNCHER_NAV = 'next,next,next,press'; KIT_STUB_FAILS = "$fails"
+              MW3_UPDATE_API = (File-Url (Join-Path $w 'none.json')) } 90
+            $out = Join-Path $wd 'chi-output.log'
+            $c = [ordered]@{
+              'ended' = -not $r.TimedOut
+              'started, its output to ours' = $r.Log.Contains('Inception Rebuild started, its output to ') -and (Test-Path -LiteralPath $out)
+              'its lines in the file' = (Test-Path -LiteralPath $out) -and ((Get-Content -Raw -LiteralPath $out) -match 'chi 0\.2\.0 starting')
+              'its last lines in our log' = $r.Log.Contains('  | chi 0.2.0 starting') -and $r.Log.Contains('  | chi: loading the game files') }
+            if ($fails) {
+              $c['its stderr too'] = $r.Log.Contains('  | chi: cannot open INCEPT.DAT: no such file')
+              $c['the status line says why'] = $r.Log.Contains('Inception Rebuild stopped at its start: chi: cannot open INCEPT.DAT: no such file')
+              $c['its game files offered'] = $r.Log.Contains('its game files offered')
+            } else {
+              $c['closes well'] = $r.Log.Contains('  | chi: goodbye')
+              $c['break: no stderr line'] = -not $r.Log.Contains('cannot open INCEPT.DAT')
+              $c['break: no reason on the status line'] = -not $r.Log.Contains('stopped at its start')
+              $c['break: no game files offered'] = -not $r.Log.Contains('its game files offered')
+            }
+            Expect-All ("20 kit output ({0})" -f $(if ($fails) { 'fails' } else { 'closes well' })) $c $r.Log
+          } }
       14 { Log 'case 14: no mode asked: only for me, the default'
           $r = Run-Setup $SetupNew '' ''
           Expect '14 default is just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone') }

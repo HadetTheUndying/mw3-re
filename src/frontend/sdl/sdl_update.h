@@ -117,8 +117,8 @@ const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r,
 // again from the same place; what the old files left is removed at the next start (clear_update_leftovers).
 Installed install_portable(const std::string& zip, const std::string& dir);
 void clear_update_leftovers();
-// The new launcher started on its own (no stdio of ours); false when it could not be.
-bool start_detached(const std::string& program);
+// The new launcher (or the new Setup) started on its own (no stdio of ours), with `args`; false when it could not be.
+bool start_detached(const std::string& program, const std::vector<std::string>& args = {});
 // A program run to its end, its arguments as an array: its exit code (-1 not
 // started or past `seconds`), its output and errors in `said`; `ran` says which. `quits` (a game's --status): stopped
 // as the launcher closes (stop_asking), as the curls are.

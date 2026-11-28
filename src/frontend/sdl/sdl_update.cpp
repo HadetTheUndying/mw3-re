@@ -503,10 +503,12 @@ int run_program(const std::vector<std::string>& args, int seconds, std::string* 
   return run_tool(args, seconds, said, ran, quits);
 }
 
-bool start_detached(const std::string& program) {
-  const char* args[] = {program.c_str(), nullptr};
+bool start_detached(const std::string& program, const std::vector<std::string>& args) {
+  std::vector<const char*> argv = {program.c_str()};
+  for (const std::string& a : args) argv.push_back(a.c_str());
+  argv.push_back(nullptr);
   const SDL_PropertiesID props = SDL_CreateProperties();
-  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(argv.data()));
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
@@ -697,7 +699,19 @@ Installed install_update(const std::string& download) {
   if (ends_with_lower(download, ".zip")) return install_portable(download, portable_dir());
 #if defined(_WIN32)
   // The new Setup, as a player would run it (Inno Setup, the same AppId: an upgrade in place); the launcher quits.
-  if (!start_detached(download)) return in.words = "The new Setup could not be started: run it yourself from " + download + ".", in;
+  // MW3_UPDATE_SETUP_ARGS (checks: setup_cases.ps1's window cases): the Setup's arguments, one per line, so a check
+  // runs it silent into its scratch folders; a player's Setup gets none and shows its pages.
+  std::vector<std::string> setup_args;
+  if (const char* a = std::getenv("MW3_UPDATE_SETUP_ARGS"); a && *a) {
+    const std::string all = a;
+    for (size_t at = 0; at < all.size();) {
+      const size_t nl = std::min(all.find('\n', at), all.size());
+      if (nl > at) setup_args.push_back(all.substr(at, nl - at));
+      at = nl + 1;
+    }
+    std::printf("mw3: launcher: update: the Setup started with %zu arguments (MW3_UPDATE_SETUP_ARGS)\n", setup_args.size());
+  }
+  if (!start_detached(download, setup_args)) return in.words = "The new Setup could not be started: run it yourself from " + download + ".", in;
   in.ok = true;
   in.words = "The new Setup is running: follow it, and the BattleTech launcher opens again at its end (its last page's Launch box).";
   return in;
