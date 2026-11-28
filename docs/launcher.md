@@ -851,9 +851,12 @@ plates, and GAME FILES and ADD FROM FILE were on the games' bottom row.)
 
 - GAME FILES (`files_row`): the player's own copy in use and what it lacks;
   CHANGE (logged GAME FILES) opens its find screen, whose BACK comes back
-  here (`open_files`, `files_page_`). MechWarrior 3's is there whether or not
-  the game is installed (Pirate's Moon's and MechWarrior 1 Remake's need
-  theirs); MechWarrior (1989)'s opens the picker. A kit game that does not
+  here (`open_files`, `files_page_`). Each needs its game installed (with games on demand)
+  (`can_open_files`; 2026-11-28: MechWarrior 3's was there without it, and
+  after an UNINSTALL its CHANGE asked a program no longer here, "MechWarrior 3
+  is not installed here."); an uninstalled game's page offers DOWNLOAD, LINK
+  and INSTALL FROM A DOWNLOADED FILE instead. MechWarrior (1989)'s opens the
+  picker. A kit game that does not
   serve its setup shows the row alone: PLAY asks. One that does: with files
   in use it has PICK A FILE and PICK A FOLDER and no FIND THE GAME, as the
   search finds the copy in use, which is no answer.
@@ -1258,10 +1261,33 @@ up.
 - Quitting the launcher while games run leaves them running. An AppImage-mounted game (`in_own_mount`, a game
   beside the launcher in its AppImage): the launcher never ends from under it; a quit waits for it hidden
   (`mount_wait`, FIX (A)), and its crash box is the launcher's.
+- A kit game's output (2026-11-28): its stdout and stderr go to `<key>-output.log` in the launcher's data folder
+  (replaced each start; until then the game inherited the launcher's own log). When it exits, its last 40 lines are
+  copied into mw3launcher.log after "<game>'s last lines (<file>):". A non-zero exit within 10 s of its start
+  (`kEarlyExitSecs`: its files or settings, not a crash in play) puts its last line on the status line, "<game>
+  stopped at its start: <line>", and opens its own setup screen (its files, then PLAY), if the player is on the
+  main screen or a game page. Later errors still say "closed with an error (N): see its log." (until 2026-11-28 every
+  error did, which said nothing of why). MechWarrior 3 and Pirate's Moon (install matrix G4, the same day): a
+  non-zero exit before their first frame quotes the last line of their mw3.log in their own data folder, only when
+  that file was written since the start (an earlier run's is never quoted: "see mw3.log" then), and opens GAME FILES.
+- A game removed outside the launcher while it is open (install matrix G5, 2026-11-28: Add/Remove, its folder
+  deleted): PLAY and its page look for it again first (`gone`) when its program file is gone, so the page shows what
+  is here now (DOWNLOAD, LINK) and PLAY starts nothing; "<game> was removed outside the launcher: it is not installed
+  now." Before, it was noticed only at the next start, and PLAY said "did not start".
+- A kit game whose status could not be read (2026-11-28: Revenge started while its status read "',' or '}' expected
+  at 218"): PLAY asks again and presses again once it answers; still unread, its setup is offered instead of a
+  plain start. The cause was SDL 3.4.20 on Windows: a pipe read smaller than its 1024-byte read-ahead goes through
+  it, and when the pipe then has no more, what the read-ahead held is dropped (`windows_file_read`'s FIXME), so
+  256-byte reads gave back the first 256 bytes of a 334-byte status. Child output is read 4096 at a time
+  (`kPipeRead`, sdl_update.cpp; sdl_games.cpp's readers already were).
 - Tests: `sdl_program_launcher_starts_mw3_as_its_own_program` (stays open, quits at the game's end with
   --launcher-play), `sdl_program_launcher_stays_when_the_game_fails_or_is_slow` (the restart before and after the
   first frame), `sdl_program_launcher_waits_for_the_game_in_an_appimage` (a quit leaves the game; in an AppImage it
-  waits).
+  waits), `sdl_program_launcher_says_why_a_game_failed_at_its_start` (the last line and the files screen; a good
+  close says neither), `sdl_program_launcher_says_why_mw3_failed_at_its_start` (this run's log, an earlier run's,
+  a failure after the first frame), `sdl_program_launcher_sees_a_game_removed_while_open`,
+  `sdl_program_launcher_never_plays_an_unread_status`, `sdl_update_reads_a_programs_whole_output`
+  (334, 700 and 5000 bytes through `run_program`; its proof is on Windows).
 
 ## The two programs (2026-11-01, the launcher split; games-layout.md)
 

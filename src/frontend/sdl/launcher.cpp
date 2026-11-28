@@ -699,6 +699,7 @@ class Launcher {
   UiPanel files_row(int i);
   void open_game_page(int i);
   void resolve_game(int i, bool refresh);
+  bool gone(int i);
   std::string own_files(int i);  // the game files UNINSTALL may remove with the program (see its definition)
   upgrades::update::GameCheck checks_[upgrades::update::kMaxGames];
   struct GamesCheck {
@@ -765,6 +766,9 @@ class Launcher {
     bool kit = false;     // a kit game or MechWarrior 1 Remake: its status read again after it exits
     std::string said;     // the game's own status line before its first frame
     double read_ms = -1e9;
+    std::string out;      // a kit game's output (run_kit), its last lines read when it exits
+    std::string log;      // MechWarrior 3's or Pirate's Moon's mw3.log, its last line read if it fails at its start
+    std::filesystem::file_time_type since{};  // its start, by the files' clock: a log older than it is not this run's
   };
   Run runs_[upgrades::update::kMaxGames];
   bool running(int i) const { return i >= 0 && i < upgrades::update::kMaxGames && runs_[i].p; }
@@ -1026,9 +1030,26 @@ void Launcher::find_link(int i) {
   }
 }
 
+// A game removed outside the launcher (2026-11-28: Add/Remove, its folder deleted) while the launcher was open: its
+// program gone, the game is looked for again at PLAY and at its page, so neither offers a copy no longer there.
+bool Launcher::gone(int i) {
+  if (!games_on_ || i < 0 || i >= upgrades::update::game_count() || beside_[i] || source_[i] == kNoCopy || running(i)) return false;
+  const std::string bin = game_bin(i);
+  std::error_code ec;
+  if (bin.empty() || fs::exists(bin, ec)) return false;
+  const upgrades::update::GameInfo& g = upgrades::update::game_info(upgrades::update::game_at(i));
+  std::printf("mw3: launcher: games: %s: %s is gone (removed outside the launcher): looked for again\n", g.key, bin.c_str());
+  resolve_game(i, true);
+  status_ = source_[i] == kNoCopy ? std::string(g.name) + " was removed outside the launcher: it is not installed now."
+                                  : std::string(g.name) + "'s copy at " + bin + " is gone: the other copy here is used now.";
+  status_good_ = false;
+  return true;
+}
+
 // A game's page, from its panel's gear (2026-11-24, docs/launcher.md, A game's page).
 void Launcher::open_game_page(int i) {
   page_game_ = i, page_confirm_ = false, files_page_ = -1, status_.clear(), screen_ = kGamePage;
+  gone(i);  // removed outside the launcher since it last looked: the page shows what is here now
   // WHAT'S NEW once after an update (2.2.0): the version the page last knew installed against the one now.
   const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key, now = tag_of(i);
   std::string& was = seen(key);
@@ -2237,14 +2258,31 @@ void Launcher::run_kit(int i, bool set_up) {
   if (!set_up && kit_serves(i) && !kit_set_up(i)) return open_kit_files(i, true);
   if (running(i)) return;
   const char* args[] = {bin.c_str(), nullptr};
-  SDL_Process* p = SDL_CreateProcess(args, false);
+  // Its output to a file of ours (2026-11-28; until then it shared our log): its last lines said when it exits, the
+  // last one on the status line when it fails at its start (game_exited). None opened: ours, as before.
+  std::error_code ec;
+  const fs::path dir = !o_.write_dir.empty() ? fs::path(o_.write_dir) : fs::temp_directory_path(ec);
+  const std::string out = (dir / (std::string(upgrades::update::game_info(upgrades::update::game_at(i)).key) + "-output.log")).string();
+  SDL_IOStream* io = SDL_IOFromFile(out.c_str(), "wb");
+  const bool captured = io != nullptr;
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  if (io) {
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+  }
+  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_DestroyProperties(props);
+  if (captured) SDL_CloseIO(io);  // the game holds its own copy
   if (!p) {
     status_ = name + " did not start: " + SDL_GetError(), status_good_ = false;
     std::printf("mw3: launcher: %s\n", status_.c_str());
     return layout();
   }
-  std::printf("mw3: launcher: %s started\n", name.c_str());
+  std::printf("mw3: launcher: %s started%s\n", name.c_str(), captured ? (", its output to " + out).c_str() : "");
   track(i, p, name, true);  // its status read again when it exits
+  if (captured) runs_[i].out = out;
   layout();
 }
 
@@ -2512,6 +2550,7 @@ void Launcher::start_game(bool pm) {
   argv.push_back(nullptr);
   if (!pm && !served) own::save_install(o_.write_dir, install_.dir);
   run.click = SDL_GetTicksNS();
+  run.log = ((fs::path(pm ? pm_wd() : o_.write_dir)) / "mw3.log").string(), run.since = fs::file_time_type::clock::now();
   // Its own stdio, none of ours: the game writes mw3.log itself, and our
   // log's pipe in its stdout would hold this program's exit until the game's.
   const SDL_PropertiesID props = SDL_CreateProperties();
@@ -2581,13 +2620,45 @@ void Launcher::mount_wait(Run& r) {
   r = Run();
 }
 
+namespace {
+// A kit game that fails sooner than this after its start failed at its start (its files, its settings): its last line
+// on the status line and its files offered (game_exited).
+constexpr double kEarlyExitSecs = 10.0;
+
+// The last n lines with words in a file (its last 64 KB), oldest first.
+std::vector<std::string> last_lines(const std::string& path, size_t n) {
+  std::ifstream in(path, std::ios::binary);
+  in.seekg(0, std::ios::end);
+  const std::streamoff size = in.tellg();
+  if (!in || size <= 0) return {};
+  const std::streamoff from = std::max<std::streamoff>(0, size - 65536);
+  in.seekg(from);
+  std::string text(static_cast<size_t>(size - from), '\0');
+  in.read(&text[0], static_cast<std::streamsize>(text.size()));
+  std::vector<std::string> lines;
+  size_t at = 0;
+  while (at < text.size()) {
+    size_t end = text.find('\n', at);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(at, end - at);
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+    if (!line.empty()) lines.push_back(line);
+    at = end + 1;
+  }
+  if (from > 0 && !lines.empty()) lines.erase(lines.begin());  // cut in the middle
+  if (lines.size() > n) lines.erase(lines.begin(), lines.end() - static_cast<std::ptrdiff_t>(n));
+  return lines;
+}
+}  // namespace
+
 // A game's end: said on the status line, its PLAY back, an UPDATE pressed meanwhile begun, the window back.
 void Launcher::game_exited(int i, int code) {
   Run& r = runs_[i];
   std::error_code ec;
   const double secs = static_cast<double>(SDL_GetTicksNS() - r.click) / 1e9;
-  const std::string name = r.name;
+  const std::string name = r.name, out = r.out, log = r.log;
   const bool was_ready = r.ready, kit = r.kit, mount = r.mount;
+  const fs::file_time_type since = r.since;
   if (!r.ready_file.empty()) fs::remove(r.ready_file, ec), fs::remove(r.ready_file + ".status", ec);
   SDL_DestroyProcess(r.p);
   r = Run();
@@ -2611,11 +2682,35 @@ void Launcher::game_exited(int i, int code) {
                              "/mw3.log\nPlease include it if you report this.";
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, name.c_str(), text.c_str(), nullptr);
   }
-  if (kit) status_ = code == 0 ? name + " closed." : name + " closed with an error (" + std::to_string(code) + "): see its log.";
+  // A kit game's last lines into our log (its output was ours until 2026-11-28). Failed at its start (a kit game
+  // within kEarlyExitSecs, MechWarrior 3 or Pirate's Moon before its first frame): its last line on the status line
+  // (theirs from this run's mw3.log) and its game files offered (2026-11-28: "closed with an error (1): see its log"
+  // said nothing of why).
+  const std::vector<std::string> said = kit && !out.empty() ? last_lines(out, 40) : std::vector<std::string>();
+  if (!said.empty()) std::printf("mw3: launcher: %s's last lines (%s):\n", name.c_str(), out.c_str());
+  for (const std::string& l : said) std::printf("  | %s\n", l.c_str());
+  const bool early = code != 0 && (kit ? secs < kEarlyExitSecs : !was_ready);
+  std::string why = said.empty() ? std::string() : said.back();
+  if (early && !kit && !log.empty() && fs::last_write_time(log, ec) >= since && !ec) {
+    const std::vector<std::string> last = last_lines(log, 1);
+    if (!last.empty()) why = last.back();
+  }
+  if (why.size() > 200) why = why.substr(0, 197) + "...";
+  if (early && !why.empty()) status_ = name + " stopped at its start: " + why;
+  else if (kit) status_ = code == 0 ? name + " closed." : name + " closed with an error (" + std::to_string(code) + "): see its log.";
   else status_ = code == 0 ? (was_ready ? name + " closed." : std::string()) : name + " closed with an error (" + std::to_string(code) + "): see mw3.log.";
   status_good_ = code == 0;
   restore_window();
   if (kit) kit_refresh(i);
+  const bool offer = kit ? kit_serves(i) : !own_setup() && can_open_files(i) && status_for(i);
+  if (early && offer && (screen_ == kMain || screen_ == kGamePage) && !work_) {
+    std::printf("mw3: launcher: %s failed %.1f s after its start: its game files offered\n", name.c_str(), secs);
+    const std::string line = status_;
+    if (kit) open_kit_files(i, true);  // its setup's own screen, PLAY again from there (its describe failing: said in the log)
+    else open_files(i);
+    status_ = line, status_good_ = false;
+  }
+  if (early) std::printf("mw3: launcher: status line: %s\n", status_.c_str());
   if (o_.quit_after_game && !any_running()) done_ = true;
   layout();  // an UPDATE pressed meanwhile: begun by the run loop, once nothing else is being done
 }
@@ -4122,6 +4217,7 @@ void Launcher::activate(int id) {
   if (id >= kKitPlay && id < kKitPlay + upgrades::update::game_count()) {
     sounds_.play(Sounds::kSelect);
     files_pm_ = false;
+    if (gone(id - kKitPlay)) return layout();
     return run_kit(id - kKitPlay);
   }
   if (id >= kGear && id < kGear + upgrades::update::game_count()) return sounds_.play(Sounds::kSelect), open_game_page(id - kGear);
@@ -4155,6 +4251,7 @@ void Launcher::activate(int id) {
   switch (id) {
     case kMw3:
       files_pm_ = false;
+      if (gone(0)) return layout();
       if (games_on_ && o_.game_bin.empty()) {  // not installed: its card's INSTALL (games on demand)
         status_ = "MechWarrior 3 isn't installed yet: press INSTALL on its card.", status_good_ = false;
         layout();
@@ -4266,6 +4363,7 @@ void Launcher::activate(int id) {
       next_update();
       break;
     case kPm:
+      if (gone(1)) return layout();
       if (o_.pm_bin.empty()) break;
       if (pm_dir_.empty() && !pm_found_.empty()) {  // the search's find: offered to be copied in
         files_pm_ = true, from_files_ = false, status_.clear();

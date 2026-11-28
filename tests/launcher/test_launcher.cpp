@@ -666,6 +666,36 @@ TEST(sdl_program_launcher_stays_when_the_game_fails_or_is_slow) {
   EXPECT(!has(later.log, "closed with an error") && !has(later.log, "the launcher closes"));
 }
 
+// MechWarrior 3 failing before its first frame (2026-11-28, install matrix G4, as a kit game's: launcher item 3): the
+// last line of this run's mw3.log on the status line and GAME FILES offered. A mw3.log older than the start is an
+// earlier run's: not quoted ("see mw3.log"), the files offered all the same. Failing after its first frame: neither.
+TEST(sdl_program_launcher_says_why_mw3_failed_at_its_start) {
+  namespace fs = std::filesystem;
+  const std::string base = std::string(MW3_TEST_TMP);
+  const std::string say = "W=" + base + "/launcher_mw3_failed%d/wd; printf 'mw3 started\\nmw3: The game files in X are not MechWarrior 3 1.2 (zbd/mechlib.zbd is missing).\\n' > \"$W/mw3.log\"\n";
+  char fresh_script[1024];
+  std::snprintf(fresh_script, sizeof fresh_script, say.c_str(), 0);
+  const LauncherRun fresh = run_launcher_with("launcher_mw3_failed0", std::string(fresh_script) + "DONE\nexit 1");
+  const LauncherRun stale = run_launcher_with("launcher_mw3_failed1", "DONE\nexit 1", nullptr, {}, [](const std::string& d) {
+    std::ofstream(d + "/wd/mw3.log") << "mw3: an earlier run's last line\n";
+    std::error_code ec;
+    fs::last_write_time(d + "/wd/mw3.log", fs::file_time_type::clock::now() - std::chrono::hours(1), ec);
+  });
+  char late_script[1024];
+  std::snprintf(late_script, sizeof late_script, say.c_str(), 2);
+  const LauncherRun late = run_launcher_with("launcher_mw3_failed2", "READY\nsleep 1\n" + std::string(late_script) + "DONE\nexit 1");
+  for (const LauncherRun* r : {&fresh, &stale, &late}) {
+    std::istringstream lines(r->log);
+    for (std::string l; std::getline(lines, l);)
+      if (has(l, "status line:") || has(l, "files offered")) std::printf("  %s\n", l.c_str());
+  }
+  EXPECT(fresh.exited && has(fresh.log, "status line: MechWarrior 3 stopped at its start: mw3: The game files in X are not MechWarrior 3 1.2 (zbd/mechlib.zbd is missing).\n"));
+  EXPECT(has(fresh.log, "MechWarrior 3 failed ") && has(fresh.log, "its game files offered") && has(fresh.log, "screen find: FIND THE GAME"));
+  EXPECT(stale.exited && has(stale.log, "status line: MechWarrior 3 closed with an error (1): see mw3.log.\n"));
+  EXPECT(!has(stale.log, "an earlier run's") && has(stale.log, "its game files offered"));
+  EXPECT(late.exited && has(late.log, "the game's first frame") && !has(late.log, "status line:") && !has(late.log, "files offered"));
+}
+
 
 
 // A game with a newer release splits its card's button (2026-11-22: "the main button can be play, and there
@@ -1171,6 +1201,93 @@ TEST(sdl_program_launcher_never_plays_an_unread_status) {
     if (!check::failures) fs::remove_all(d, ec);
 }
 
+// A kit game that fails at its start (2026-11-28, launcher item 3: the status line said only "closed with an error (1):
+// see its log"). Its output goes to a file of the launcher's; failing, its last line is on the status line and its game
+// files are offered, its last lines in the launcher's log. One that closes well: "closed.", nothing offered.
+TEST(sdl_program_launcher_says_why_a_game_failed_at_its_start) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  std::string dirs[2];
+  for (int fails = 0; fails < 2; ++fails) {
+    const std::string root = dirs[fails] = std::string(MW3_TEST_TMP) + "/launcher_failed" + std::to_string(fails);
+    fs::remove_all(root, ec);
+    fs::create_directories(root + "/api"), fs::create_directories(root + "/games");
+    for (const char* repo : {"mech3-re", "mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(root + "/api/" + repo + ".json") << "[]";
+    std::ofstream sh(root + "/chi");
+    sh << "#!/bin/sh\ncase \"$1 $2\" in\n"
+          "'--status ') echo '{\"kit\": 1, \"game\": \"inception\", \"version\": \"0.2.0\", \"files\": {\"state\": \"ready\"}, "
+          "\"first_run\": {\"pending\": []}, \"needs\": [], \"note\": \"\", \"setup\": 1}';;\n"
+          "'--setup --describe') echo '{\"done\": true, \"ok\": true, \"title\": \"T\", \"pick_words\": \"a download\", \"find_sub\": "
+          "\"A download (.zip)\", \"find_words\": \"Show us your own copy.\"}';;\n"
+          "*) echo 'chi 0.2.0 starting'; echo 'chi: loading the game files'\n"
+       << (fails ? "  echo 'chi: cannot open INCEPT.DAT: no such file' >&2; exit 1;;\n" : "  echo 'chi: goodbye'; exit 0;;\n")
+       << "esac\nexit 0\n";
+    sh.close();
+    fs::permissions(root + "/chi", fs::perms::owner_all);
+    const LauncherRun r = run_launcher_with(("launcher_failed_run" + std::to_string(fails)).c_str(), "exit 0", nullptr,
+                                            {{"MW3_GAMES_API", "file://" + root + "/api/{repo}.json"}, {"MW3_GAMES_DIR", root + "/games"},
+                                             {"MW3_CHI_BIN", root + "/chi"}, {"MW3_LAUNCHER_FRAMES", "400"}, {"MW3_LAUNCHER_NAV", "next,next,next,press"}},
+                                            [](const std::string& d) { fs::create_directories(d + "/wd/music"), std::ofstream(d + "/wd/music/track02.wav") << "x"; },
+                                            false);
+    std::printf("failed at its start (%s): exited %d\n", fails ? "fails" : "closes well", r.exited);
+    std::istringstream lines(r.log);
+    for (std::string l; std::getline(lines, l);)
+      if (has(l, "Inception Rebuild")) std::printf("  %s\n", l.c_str());
+    EXPECT(r.exited && has(r.log, "Inception Rebuild started, its output to ") && has(r.log, "/wd/chi-output.log") && !fs::exists(root + "/chi-output.log", ec));
+    EXPECT(has(r.log, "  | chi 0.2.0 starting") && has(r.log, "  | chi: loading the game files"));  // its last lines, ours
+    if (fails) {
+      EXPECT(has(r.log, "  | chi: cannot open INCEPT.DAT: no such file"));  // its stderr too
+      EXPECT(has(r.log, "Inception Rebuild stopped at its start: chi: cannot open INCEPT.DAT: no such file\n"));
+      EXPECT(has(r.log, "its game files offered") && has(r.log, "screen find: PICK A FILE, PICK A FOLDER, BACK"));
+    } else {
+      EXPECT(has(r.log, "  | chi: goodbye") && !has(r.log, "status line:") && !has(r.log, "its game files offered"));
+      EXPECT(!has(r.log, "screen find:"));
+    }
+  }
+  for (const std::string& d : dirs)
+    if (!check::failures) fs::remove_all(d, ec);
+}
+
+// A linked game removed outside the launcher while it is open (2026-11-28, install matrix G5: Add/Remove, its folder
+// deleted). The stand-in deletes itself after its second status answer; PLAY then looks for it again instead of
+// starting a program no longer there: not installed now, said, nothing started.
+TEST(sdl_program_launcher_sees_a_game_removed_while_open) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string root = std::string(MW3_TEST_TMP) + "/launcher_removed";
+  fs::remove_all(root, ec);
+  fs::create_directories(root + "/api"), fs::create_directories(root + "/games"), fs::create_directories(root + "/copy");
+  for (const char* repo : {"mech3-re", "mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+    std::ofstream(root + "/api/" + repo + ".json") << "[]";
+  std::ofstream sh(root + "/copy/chi");
+  sh << "#!/bin/sh\nR='" << root << "'\necho \"$*\" >> \"$R/asked\"\n"
+     << "case \"$1 $2\" in\n"
+        "'--status ') echo '{\"kit\": 1, \"game\": \"inception\", \"version\": \"0.2.0\", \"files\": {\"state\": \"ready\"}, "
+        "\"first_run\": {\"pending\": []}, \"needs\": [], \"note\": \"\", \"setup\": 1}'\n"
+        "  [ \"$(grep -c -- --status \"$R/asked\")\" -ge 2 ] && rm -f \"$R/copy/chi\";;\n"
+        "*) echo started >> \"$R/started\";;\nesac\nexit 0\n";
+  sh.close();
+  fs::permissions(root + "/copy/chi", fs::perms::owner_all);
+  const LauncherRun r = run_launcher_with("launcher_removed_run", "exit 0", nullptr,
+                                          {{"MW3_GAMES_API", "file://" + root + "/api/{repo}.json"}, {"MW3_GAMES_DIR", root + "/games"},
+                                           {"MW3_LAUNCHER_FRAMES", "400"}, {"MW3_LAUNCHER_NAV_LATE", "1"}, {"MW3_LAUNCHER_NAV", "next,next,next,press"}},
+                                          [&root](const std::string& d) {
+                                            fs::create_directories(d + "/wd/music"), std::ofstream(d + "/wd/music/track02.wav") << "x";
+                                            std::ofstream(d + "/wd/mw3.cfg") << "link_chi=" << root << "/copy/chi\n";
+                                          },
+                                          false);
+  std::ifstream af(root + "/asked");
+  const std::string asked((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
+  std::printf("removed while open: linked %d, gone %d, asked %d times, started %d\n", has(r.log, "games: chi: linked 0.2.0"),
+              has(r.log, "is gone (removed outside the launcher)"), static_cast<int>(std::count(asked.begin(), asked.end(), '\n')),
+              fs::exists(root + "/started", ec));
+  EXPECT(r.exited && has(r.log, "games: chi: linked") && !fs::exists(root + "/copy/chi", ec));
+  EXPECT(has(r.log, ("games: chi: " + root + "/copy/chi is gone (removed outside the launcher): looked for again").c_str()));
+  EXPECT(has(r.log, "games: chi: not installed") && !fs::exists(root + "/started", ec) && !has(r.log, "Inception Rebuild started"));
+  if (!check::failures) fs::remove_all(root, ec);
+}
+
 // A game uninstalled from its page (2026-11-28, from a playtest): MechWarrior 3 installed by the launcher, its page's
 // UNINSTALL. The page then says it is not installed and offers its DOWNLOAD; GAME FILES shows the files still there,
 // with no CHANGE: that asked a program no longer here ("MechWarrior 3 is not installed here.").
@@ -1663,7 +1780,8 @@ TEST(sdl_program_launcher_takes_only_a_signed_catalog) {
     const std::string a = read(args_file);
     const auto asked_fresh = [&](const std::string& u) {  // each request's arguments end with its address
       const size_t at = a.find("\n" + u + "\n");
-      const size_t from = at == std::string::npos ? at : a.rfind("\nMW3-Rebuild-launcher\n", at);
+      // From its User-Agent ("MW3-Rebuild-launcher/<version>" since 2.1.0; this looked for the bare name, never found).
+      const size_t from = at == std::string::npos ? at : a.rfind("\nMW3-Rebuild-launcher", at);
       return at != std::string::npos && from != std::string::npos &&
              a.substr(from, at - from).find("\n--header\nCache-Control: no-cache\n--header\nPragma: no-cache\n") != std::string::npos;
     };
