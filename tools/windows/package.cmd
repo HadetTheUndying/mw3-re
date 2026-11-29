@@ -91,6 +91,9 @@ copy /y extern\re-setup-kit\third_party\monocypher\LICENCE.md "%DIST%\licenses\m
 
 rem Every DLL the launcher loads is in the folder or part of Windows; no game file or game program is.
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\check_dist.ps1 "%DIST%" || exit /b 1
+rem Every program in it carries the UTF-8 code page in its manifest (tools\package\code_page.py): without it, a user
+rem or folder name outside the system's code page is read wrong.
+python -I tools\package\code_page.py "%DIST%" || exit /b 1
 
 tar -a -c -f "build-win\dist\%NAME%.zip" -C "build-win\dist\%NAME%" BattleTech || exit /b 1
 
