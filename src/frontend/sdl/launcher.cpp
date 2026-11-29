@@ -5294,8 +5294,12 @@ LauncherChoice Launcher::run() {
     ++frames_, draw_ms_ += ms(ta, tb), present_ms_ += ms(tb, tc);
     // MW3_LAUNCHER_FRAMES (checks): not while MW3_LAUNCHER_GAME_INSTALL's press waits on the games check or its work runs
     // (2026-11-28: under load a mirror download outlasted 300 frames and the run ended mid-update, nothing installed).
+    // MW3_LAUNCHER_FRAMES_HOLD=checks (checks that read a check's answer; mech3-re's launcher reads it alike): also not
+    // while the start checks run (the launcher's own, the games') or work they started. Off, a stalled check is quit on.
     const bool pressing = SDL_getenv("MW3_LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && games_check_) || work_ || job_);
-    if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !pressing) done_ = true;
+    const char* hold = SDL_getenv("MW3_LAUNCHER_FRAMES_HOLD");
+    const bool holding = hold && std::strcmp(hold, "checks") == 0 && (self_check_ || games_check_ || work_ || job_);
+    if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !pressing && !holding) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
     // macOS does not hold a present back for a window not on screen (behind a fullscreen game), and at some 950 frames a
     // second its drawables piled up to tens of gigabytes (2026-11-25, docs/launcher.md, Pacing).

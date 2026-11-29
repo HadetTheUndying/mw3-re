@@ -85,6 +85,9 @@ Done install_file(const std::string& root, const std::string& file, const std::s
 // game's mark (rebuild-game-folder.txt), else a folder named for the game inside it ("MechWarrior 3", "Pirate's Moon",
 // "MechWarrior 1 Remake"), so a drive's top or someone's folder is never filled loose.
 std::string game_folder_in(const std::string& picked, u::Game g);
+// The game's folder name ("MechWarrior 3", "Pirate's Moon", "Revenge Rebuild"): its catalog name, as the kit's family
+// folder and every Setup name it.
+std::string game_folder_name(u::Game g);
 // The folder made the game's before anything goes in: created when missing, marked as the launcher's games folder
 // (its program can go in) and as this game's. One holding anything else without the marks is never written to.
 bool claim_game_folder(const std::string& dir, u::Game g, std::string* error);
@@ -164,9 +167,10 @@ std::string program_of_pick(const std::string& pick, u::Game g);
 struct Found {
   std::string program, version, how;  // how: "its record", "its Setup", "Applications"
 };
-// g's released copies installed without the launcher, newest first: the record in `user_folder`, Windows' uninstall
-// entry for its Setup, the Mac's Applications folders (those two only when `system`: a check run reads its own folder
-// alone). Each checked (identify): present and g's.
+// g's released copies installed without the launcher, newest first: the record in `user_folder`; then, only when
+// `system` (a check run reads its own folder alone), the family folder's <root>/<Game> (the recorded root, then the
+// defaults; marked as g's), Windows' uninstall entry for its Setup, the Mac's Applications folders. Each checked
+// (identify): present and g's.
 std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bool system);
 // The launcher's own copy of g under `root` removed: only a folder carrying the launcher's record. False with why.
 bool uninstall(const std::string& root, u::Game g, std::string* error);

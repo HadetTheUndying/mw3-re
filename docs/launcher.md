@@ -601,6 +601,13 @@ use, each game's "at <home>: answered", and the update check's verdict.
 Test: `sdl_program_launcher_live_check_asks_the_real_addresses` (every
 real address there is `https://127.0.0.1/`, refused at once: no network).
 
+In the checks, `MW3_LAUNCHER_FRAMES=<n>` ends a run after n frames (60 a second), but not while the `--status` asks
+run, nor while `MW3_LAUNCHER_GAME_INSTALL`'s press waits on the games check or its work runs (2026-11-28: under load a
+mirror download outlasted 300 frames and ended mid-update). A check that reads a start check's answer also sets
+`MW3_LAUNCHER_FRAMES_HOLD=checks`: then the launcher's own check, the games check and work they started hold the end
+too. Without it a stalled check is quit on, which `sdl_program_launcher_quits_without_waiting_on_the_network` needs.
+mech3-re's launcher reads the same variable.
+
 What an entry does:
 
 - `released`: its repo is asked and its panel shown, as before.
@@ -867,8 +874,11 @@ nothing. Nor does a copy the launcher installed (`launchers_own`: its
 rebuild-game.txt above it), so it is never linked as one installed without it.
 
 At the start, a game with nothing beside the launcher looks for such a copy
-(`find_link`, `sdlfe::games::found_elsewhere`): its record, Windows' uninstall
-entry for its Setup (the AppId's InstallLocation; MW3, Pirate's Moon, MW1
+(`find_link`, `sdlfe::games::found_elsewhere`): its record; the family
+folder's `<root>/<Game>` (2026-11-28: the recorded root in
+battletech-root.txt, then the per-user and all-users defaults; the folder
+must carry the game's mark, and the program sits directly in it), which is
+where the Setups and dmgs put a game; Windows' uninstall entry for its Setup (the AppId's InstallLocation; MW3, Pirate's Moon, MW1
 Remake, MW1 Rebuild and Inception), and
 the Mac's /Applications and ~/Applications. Each is checked before it is
 trusted (`identify`): the file is there and its stamp
@@ -878,7 +888,12 @@ AppImage starts mw3launcher: `--status`, `--setup` and `--ready-file` go to the
 mw3 beside it.) The newest is
 linked (mw3.cfg `link_<key>=`) and logged "games: pm: found <program> (its
 record), linked". A check run (hidden, a shot) reads the record in its own
-folder only, never the computer's Applications or registry.
+folder only, never the computer's family folder, Applications or registry.
+A game's folder name is its catalog name everywhere (`game_folder_name`:
+"MechWarrior 3", "Pirate's Moon", "Revenge Rebuild"). FIX (bug), 2026-11-28:
+INSTALL TO took it from a table of six, read past its end for Revenge
+Rebuild. Tests: `sdl_games_finds_a_copy_in_the_family_folder`,
+`sdl_games_names_every_games_folder`.
 
 PLAY starts the launcher's own copy or the linked one, whichever is newer
 (the launcher's on a tie). UPDATE on a linked copy installs the new version

@@ -38,6 +38,8 @@ int unsetenv(const char* name) { return _putenv_s(name, ""); }
 #include <vector>
 
 #include "check.h"
+#include "rekit/family_root.h"
+#include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "test_keys.h"
 #if MW3_HAVE_LIBARCHIVE
@@ -889,7 +891,7 @@ TEST(sdl_program_launcher_rechecks_while_open) {
     const std::string name = std::string("launcher_recheck_") + c.name, d = std::string(MW3_TEST_TMP) + "/" + name;
     std::vector<std::thread> feeds;
     std::vector<std::pair<std::string, std::string>> env = {{"MW3_GAMES_API", "file://" + d + "/api/{repo}.json"}, {"MW3_GAMES_DIR", d + "/games"},
-                                                            {"MW3_UPDATE_API", "file://" + d + "/api/launcher.json"}, {"MW3_LAUNCHER_FRAMES", "400"},
+                                                            {"MW3_UPDATE_API", "file://" + d + "/api/launcher.json"}, {"MW3_LAUNCHER_FRAMES", "400"}, {"MW3_LAUNCHER_FRAMES_HOLD", "checks"},
                                                             {"MW3_LAUNCHER_NAV", "next,prev,prev,press"}, {"MW3_LAUNCHER_NAV_LATE", d + "/go"}};
     if (c.all) env.push_back({"MW3_LAUNCHER_UPDATE_ALL", "1"});
     const LauncherRun r = run_launcher_with(
@@ -3601,6 +3603,7 @@ TEST(sdl_program_launcher_checks_for_updates) {
   std::ofstream(dir / "older.json") << "[" << older << "]";
   std::ofstream(dir / "broken.json") << "<html>API rate limit exceeded</html>";
   setenv("MW3_LAUNCHER_FRAMES", "240", 1);
+  setenv("MW3_LAUNCHER_FRAMES_HOLD", "checks", 1);  // each run() reads the check's answer: not quit before it lands
   setenv("MW3_LAUNCHER_NAV", "next,prev,prev,press", 1);  // MECHWARRIOR 3, then back round: QUIT, UPDATES
   unsetenv("MW3_PM_BIN");
   // `name`: one list, or two as the backup's and GitHub's ("older|newer"; "missing" answers nothing).
@@ -3662,7 +3665,8 @@ TEST(sdl_program_launcher_checks_for_updates) {
   EXPECT(run("missing|broken").find("Could not check for updates") == 0);
   // Signed data (2026-11-26): the newest only on the first list, its SHA256SUMS unsigned: shown, not downloaded.
   EXPECT(run("newer-unsigned|older").rfind("MechWarrior 3 Rebuild 98.1.0 is out (this is ", 0) == 0);  // and run() finds it refused
-  for (const char* k : {"MW3_LAUNCHER_FRAMES", "MW3_LAUNCHER_NAV", "MW3_UPDATE_API", "MW3_LAUNCHER_UPDATE_GO", "MW3_SOURCES_FILE"}) unsetenv(k);
+  for (const char* k : {"MW3_LAUNCHER_FRAMES", "MW3_LAUNCHER_FRAMES_HOLD", "MW3_LAUNCHER_NAV", "MW3_UPDATE_API", "MW3_LAUNCHER_UPDATE_GO", "MW3_SOURCES_FILE"})
+    unsetenv(k);
   fs::remove_all(dir, ec);
 }
 
@@ -4279,6 +4283,111 @@ TEST(sdl_program_launcher_asks_a_linked_copy_to_update_itself) {
     }
   }
   if (!check::failures) fs::remove_all(base, ec);
+}
+#endif
+
+// A picked folder for every game of the catalog, its seventh too (2026-11-28: a fixed table of six was read past its
+// end for Revenge Rebuild): an empty one is the game's, one marked for it is the game's, any other gets the game's
+// own folder inside it, named as the kit's family folder names it (its catalog name, "Pirate's Moon" with its ').
+TEST(sdl_games_names_every_games_folder) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::path(MW3_TEST_TMP) / "game_folder_names";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "empty", ec);
+  std::ofstream(dir / "theirs.txt") << "someone's";
+  std::string all;
+  for (int i = 0; i < upgrades::update::game_count(); ++i) {
+    const upgrades::update::Game g = upgrades::update::game_at(i);
+    const std::string name = sdlfe::games::game_folder_name(g), key = upgrades::update::game_info(g).key;
+    all += (all.empty() ? "" : ", ") + key + "=" + name;
+    EXPECT(!name.empty() && name == upgrades::update::game_info(g).name);
+    EXPECT(sdlfe::games::game_folder_in(dir.string(), g) == (dir / name).string());
+    EXPECT(sdlfe::games::game_folder_in((dir / "empty").string(), g) == (dir / "empty").string());
+    const fs::path marked = dir / ("marked-" + key);
+    std::ofstream((fs::create_directories(marked, ec), marked / rekit::kGameFolderMark)) << "game=" << key << "\n";
+    EXPECT(sdlfe::games::game_folder_in(marked.string(), g) == marked.string());
+  }
+  std::printf("%d games: %s\n", upgrades::update::game_count(), all.c_str());
+  EXPECT(all.find("pm=Pirate's Moon") != std::string::npos);
+#if !defined(_WIN32)
+  // A fetched catalog's seventh game (the repo's own catalog, Revenge Rebuild in it), in a child: a catalog put in use
+  // is never taken back, so this process's later tests keep the built-in six.
+  std::ifstream in(std::string(MW3_ASSETS_FOR_TESTS) + "/../catalog/games.json", std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::fflush(stdout);
+  const pid_t kid = fork();
+  if (kid == 0) {
+    upgrades::update::Catalog c;
+    std::string why;
+    int code = upgrades::update::parse_catalog(text, &c, &why) && upgrades::update::replace_catalog(c) ? 0 : 2;
+    upgrades::update::Game chr{};
+    if (!code) code = upgrades::update::game_of_key("chr", &chr) ? 0 : 3;
+    if (!code) {
+      std::printf("  child: %d games; chr's folder: %s\n", upgrades::update::game_count(), sdlfe::games::game_folder_in(dir.string(), chr).c_str());
+      code = static_cast<int>(chr) >= 6 && sdlfe::games::game_folder_name(chr) == "Revenge Rebuild" &&
+                     sdlfe::games::game_folder_in(dir.string(), chr) == (dir / "Revenge Rebuild").string() ? 0 : 4;
+    }
+    std::fflush(stdout);
+    _exit(code);
+  }
+  int status = -1;
+  EXPECT(kid > 0 && waitpid(kid, &status, 0) == kid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+#endif
+  if (!check::failures) fs::remove_all(dir, ec);
+}
+
+#if !defined(_WIN32)
+// A copy in the family folder found and linked (2026-11-28, re-setup-kit's family root): <root>/<Game>, marked as the
+// game's, its program directly in it; in the recorded root (battletech-root.txt) as well as the default one; a folder by
+// that name without the game's mark is not taken. Only when the computer's own places are read (system).
+TEST(sdl_games_finds_a_copy_in_the_family_folder) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path home = fs::path(MW3_TEST_TMP) / "family_find";
+  fs::remove_all(home, ec);
+  std::vector<std::pair<std::string, std::string>> was;
+  for (const char* n : {"HOME", "XDG_DATA_HOME", "REKIT_APPLICATIONS", "RE_KIT_TEST"}) was.push_back({n, std::getenv(n) ? std::getenv(n) : "\x01"});
+  setenv("HOME", home.c_str(), 1), setenv("XDG_DATA_HOME", (home / "share").c_str(), 1);
+  setenv("REKIT_APPLICATIONS", (home / "Applications").c_str(), 1), setenv("RE_KIT_TEST", "1", 1);
+  fs::create_directories(home / "Applications", ec);
+  const upgrades::update::Game g = upgrades::update::Game::kMw3;
+  auto place = [&](const fs::path& dir, bool mark) {
+    fs::create_directories(dir, ec);
+    const std::string stamp = std::string("MW3-PROGRAM") + "-VERSION:v1.8.3";
+    std::ofstream(dir / "mw3", std::ios::binary) << "a program " << stamp << '\0' << " more";
+    if (mark) std::ofstream(dir / rekit::kGameFolderMark) << "game=mw3\n";
+    return (dir / "mw3").string();
+  };
+  auto found = [&](const std::string& prog) {
+    for (const sdlfe::games::Found& f : sdlfe::games::found_elsewhere(g, "", true))
+      if (f.program == prog) return f.how + " " + f.version;
+    return std::string();
+  };
+  const fs::path def = rekit::default_family_root(false);
+  const std::string in_default = place(def / "MechWarrior 3", true);
+  std::printf("default root %s: %s\n", def.string().c_str(), found(in_default).c_str());
+  EXPECT(def.string().rfind(home.string(), 0) == 0 && found(in_default) == "the family folder v1.8.3");
+  bool none = true;
+  for (const sdlfe::games::Found& f : sdlfe::games::found_elsewhere(g, "", false)) none = none && f.program != in_default;
+  EXPECT(none);  // a check run reads no family folder
+  // The recorded root, elsewhere: found there too.
+  const fs::path other = home / "Games" / "BattleTech";
+  const std::string in_other = place(other / "MechWarrior 3", true);
+  rekit::FamilyRoot r;
+  r.root = other.string(), r.scope = "user", r.by = "test";
+  std::string why;
+  EXPECT(rekit::write_family_root(r, &why));
+  std::printf("recorded root %s: %s\n", other.string().c_str(), found(in_other).c_str());
+  EXPECT(found(in_other) == "the family folder v1.8.3" && found(in_default) == "the family folder v1.8.3");
+  // Without the game's mark: someone's folder by that name, not taken.
+  fs::remove(other / "MechWarrior 3" / rekit::kGameFolderMark, ec);
+  std::ofstream(other / "MechWarrior 3" / rekit::kGameFolderMark) << "game=pm\n";
+  EXPECT(found(in_other).empty());
+  fs::remove(other / "MechWarrior 3" / rekit::kGameFolderMark, ec);
+  EXPECT(found(in_other).empty());
+  for (const auto& [n, v] : was) v == "\x01" ? unsetenv(n.c_str()) : setenv(n.c_str(), v.c_str(), 1);
+  if (!check::failures) fs::remove_all(home, ec);
 }
 #endif
 

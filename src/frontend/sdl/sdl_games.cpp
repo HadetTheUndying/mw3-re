@@ -2,6 +2,7 @@
 #include "frontend/sdl/launcher_settings.h"
 
 #include "frontend/sdl/sdl_update.h"
+#include "rekit/family_root.h"
 #include "rekit/game_folder.h"  // kGameFolderMark
 #include "rekit/hash.h"
 #include "rekit/data_folder.h"
@@ -581,14 +582,16 @@ Done install_file(const std::string& root, const std::string& file, const std::s
   return d;
 }
 
+// The game's folder name, the same everywhere (re-setup-kit's DESIGN.md, The family folder): its catalog name.
+// FIX (bug), 2026-11-28: a fixed table of six, read past its end for a catalog's seventh game (Revenge Rebuild).
+std::string game_folder_name(u::Game g) { return u::game_info(g).name; }
+
 std::string game_folder_in(const std::string& picked, u::Game g) {
-  static const char* const kNames[] = {"MechWarrior 3", "Pirate's Moon", "MechWarrior 1 Remake", "MechWarrior 1 Rebuild",
-                                       "Inception Rebuild", "Inception Remake"};
   std::error_code ec;
   const fs::path p(picked), mark = p / rekit::kGameFolderMark;
   if (!fs::exists(p, ec) || fs::is_empty(p, ec)) return picked;
   if (fs::is_regular_file(mark, ec) && read_text(mark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos) return picked;
-  return (p / kNames[static_cast<int>(g)]).string();
+  return (p / game_folder_name(g)).string();
 }
 
 bool claim_game_folder(const std::string& dir, u::Game g, std::string* error) {
@@ -1058,6 +1061,19 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
     const std::string prog = record_value(text, "program");
     if (record_value(text, "game") == u::game_info(g).key && !prog.empty())
       take(prog, "its record", ends_with(lower(prog), ".appimage"));
+  }
+  // The family folder's copy (2026-11-28, re-setup-kit's family root): <root>/<Game>, marked as g's, its program
+  // directly in it (a Setup's, the dmg's folder, a copy unpacked there); the recorded root, then the defaults.
+  if (system) {
+    std::vector<std::string> roots;
+    if (rekit::FamilyRoot r; rekit::read_family_root(&r)) roots.push_back(r.root);
+    for (const bool all : {false, true}) roots.push_back(rekit::default_family_root(all));
+    for (const std::string& root : roots) {
+      if (root.empty()) continue;
+      const fs::path dir = fs::path(root) / game_folder_name(g);
+      if (read_text(dir / rekit::kGameFolderMark).find("game=" + std::string(u::game_info(g).key) + "\n") == std::string::npos) continue;
+      if (const std::string prog = program_in(dir.string(), g); !prog.empty()) take(prog, "the family folder", !*kit_id(g));
+    }
   }
 #if defined(_WIN32)
   if (system && *setup_id(g)) {
