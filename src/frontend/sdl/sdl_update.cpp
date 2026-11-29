@@ -819,6 +819,51 @@ void clear_update_leftovers() {
   if (removed) std::printf("mw3: launcher: update: %zu files the last update replaced, removed\n", removed);
 }
 
+#if defined(_WIN32)
+namespace {
+// The launcher's own Setup registration (tools/windows/installer.iss, LauncherAppId). MW3_LAUNCHER_APP_ID (checks: a
+// twin built with a stand-in AppId) names another.
+std::string launcher_uninstall_key() {
+  const char* id = std::getenv("MW3_LAUNCHER_APP_ID");
+  const std::string guid = id && *id ? id : "5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3";
+  return "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{" + guid + "}_is1";
+}
+bool same_dir(const fs::path& a, const fs::path& b) {
+  std::error_code ec;
+  if (fs::exists(a, ec) && fs::exists(b, ec)) return fs::equivalent(a, b, ec);
+  return a.lexically_normal() == b.lexically_normal();
+}
+
+bool silent_setup_args(std::vector<std::string>* args) {
+  std::string dir = portable_dir();  // the running program's folder
+  while (dir.size() > 3 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();  // no \" at the quote's end
+  if (dir.empty()) return false;
+  // Which registration is this copy's: an all-users one (HKLM) and an only-for-me one (HKCU) may both be there
+  // (6e1840e62 leaves the all-users copy), so the scope is the one whose folder this is.
+  const std::string key = launcher_uninstall_key();
+  const char* scope = nullptr;
+  for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+    for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {
+      wchar_t buf[2048];
+      DWORD size = sizeof buf;
+      if (RegGetValueW(hive, fs::u8path(key).wstring().c_str(), L"InstallLocation", RRF_RT_REG_SZ | view, nullptr, buf, &size) != ERROR_SUCCESS) continue;
+      if (same_dir(fs::path(buf), fs::u8path(dir))) scope = hive == HKEY_CURRENT_USER ? "/CURRENTUSER" : "/ALLUSERS";
+      if (scope) break;
+    }
+    if (scope) break;
+  }
+  if (!scope) {
+    std::printf("mw3: launcher: update: this copy (%s) is not a Setup's registered install: the Setup shows its pages\n", dir.c_str());
+    return false;
+  }
+  // /SILENT: its progress window only (so an all-users copy's administrator prompt has a window behind it).
+  *args = {"/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", scope, "/DIR=" + dir, "/RELAUNCH"};
+  std::printf("mw3: launcher: update: the Setup runs without its pages (%s, into %s), then this launcher opens again\n", scope, dir.c_str());
+  return true;
+}
+}  // namespace
+#endif
+
 Installed install_update(const std::string& download) {
   Installed in;
   std::error_code ec;
@@ -839,9 +884,14 @@ Installed install_update(const std::string& download) {
     }
     std::printf("mw3: launcher: update: the Setup started with %zu arguments (MW3_UPDATE_SETUP_ARGS)\n", setup_args.size());
   }
+  // A player's update (2026-11-29): the Setup without its pages, into this copy's own folder and scope, and the
+  // launcher opened again by the Setup's own [Run] entry (installer.iss, /RELAUNCH). A copy not found in either
+  // hive's registration gets the pages, as before.
+  const bool silent = setup_args.empty() && silent_setup_args(&setup_args);
   if (!start_detached(download, setup_args)) return in.words = "The new Setup could not be started: run it yourself from " + download + ".", in;
   in.ok = true;
-  in.words = "The new Setup is running: follow it, and the BattleTech launcher opens again at its end (its last page's Launch box).";
+  in.words = silent ? "The update is installing: the BattleTech launcher opens again when it is done."
+                    : "The new Setup is running: follow it, and the BattleTech launcher opens again at its end (its last page's Launch box).";
   return in;
 #else
   const std::string target = running_package();

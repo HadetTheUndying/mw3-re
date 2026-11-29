@@ -1958,6 +1958,27 @@ folder beside it untouched, and the next start removing only the listed ones; 20
 its start, its last line on the status line and its game files offered. All passed on the reference PC
 (d3f0140f..2bc9a382).
 
+**The update without pages (2.3.1, 2026-11-29).** A launcher that updates itself starts the new Setup with
+`/SILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER|/ALLUSERS /DIR=<its folder> /RELAUNCH` when its folder is a
+Setup's registered install (its AppId's uninstall key, HKCU then HKLM, `InstallLocation` the same folder; else
+the pages show, as before, and the log says the copy is not registered). The Setup's `[Run]` entry for
+`/RELAUNCH` opens the launcher again with `--after-update`, which logs its new version. Launchers 2.3.0 and
+older start the Setup with no arguments, so the Setup also knows that case by itself: run from
+`%TEMP%\MW3-Rebuild-update` (where every launcher downloads it) with its own AppId already installed, it skips
+every page it is asked about, and the ones it is not (the welcome, Ready and Preparing pages showed on Inno Setup
+7.1.1) and the last go on by themselves, the last with its Launch box ticked, so the launcher opens again. The
+Next click is posted, not called: one made inside a page change is ignored, and the Setup stopped on its Ready
+page. From any other folder every page shows. Test builds are twins: `/DTwin=<word>` with the stand-in AppIds (all or none, an
+`#error` otherwise) renames the shortcuts (`BattleTech <word>`), the family record
+(`battletech-root-<word>.txt`) and the update folder (`MW3-Rebuild-update-<word>`), so no check touches a
+player's own launcher; the old Setups from git get the same shortcut names by text. `setup_cases.ps1` notes the
+real names first and fails a case that made, changed or removed one (a tripwire), and gives every launcher it
+starts its own `APPDATA`. Case 21: the update through UPDATE in each mode into folders of its own (the
+relaunched copy's log read, the Setup's log saying `/SILENT /RELAUNCH`, 9.0.1 registered); its break, a copy
+not registered (another AppId), gets the pages; its variant runs the twin Setup with no arguments from
+`%TEMP%\MW3-Rebuild-update-Twin` (no pages, 9.0.1 installed, the launcher reopened) and from elsewhere (waiting
+on its pages, stopped by its id, nothing installed).
+
 ## Two homes for every release (2026-11-22)
 
 Every family repo and its releases (with `SHA256SUMS`) are copied from GitHub

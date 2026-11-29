@@ -22,6 +22,9 @@
 ; This launcher's own registration in the other install mode (all users / only for me) is taken over the same way, so
 ; a player has one launcher. Every step is logged (SetupLogging: %TEMP%\Setup Log <date>.txt). For checks: /DLauncherAppId=<guid> and
 ; /DSharedAppId=<guid> (no braces) stand in for the real ones; /DFailForTest makes the install fail after its files.
+; A twin (a check's stand-in AppId) also takes /DTwin=<word>: its shortcuts, the family record and the update folder
+; it knows get names no player's install has ("BattleTech <word>", battletech-root-<word>.txt), so a check never
+; touches the player's own launcher. All or none: a stand-in AppId without /DTwin is refused.
 
 #ifndef AppVersion
   #define AppVersion "dev"
@@ -40,9 +43,28 @@
   ; Retired 2026-11-28: the launcher's and MechWarrior 3 alone's, before each had its own.
   #define SharedAppId "920C98A6-550D-41A3-839E-540B93B8F40D"
 #endif
+#if (LauncherAppId == "5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3") != !Defined(Twin)
+  #error A stand-in /DLauncherAppId goes with /DTwin=<word>, and /DTwin only with a stand-in AppId.
+#endif
 
 ; The shortcut's name: BattleTech (2026-11-20), its comment naming the games for the Start menu's search.
-#define Shortcut "BattleTech"
+#ifdef Twin
+  #define Shortcut "BattleTech " + Twin
+  #define ReadmeShortcut "BattleTech " + Twin + " - Read me"
+  #define OldShortcut "MechWarrior 3 " + Twin
+  #define OldReadmeShortcut "MechWarrior 3 Rebuild " + Twin + " - Read me"
+  #define RootRecordName "battletech-root-" + Twin + ".txt"
+  #define UpdateFolder "MW3-Rebuild-update-" + Twin
+#else
+  #define Shortcut "BattleTech"
+  #define ReadmeShortcut "BattleTech - Read me"
+  ; MechWarrior 3's shortcuts before the combined package became BattleTech, and the old read-me's
+  #define OldShortcut "MechWarrior 3"
+  #define OldReadmeShortcut "MechWarrior 3 Rebuild - Read me"
+  #define RootRecordName "battletech-root.txt"
+  ; Where every launcher downloads its update's Setup before starting it (sdl_update.cpp)
+  #define UpdateFolder "MW3-Rebuild-update"
+#endif
 #define ShortcutComment "MechWarrior 3, Pirate's Moon and MechWarrior 1, rebuilt"
 ; The same in [Code]'s Pascal strings (the apostrophe doubled).
 #define ShortcutCommentPas StringChange(ShortcutComment, "'", "''")
@@ -92,9 +114,9 @@ Source: "{#Dist}\README.txt"; DestDir: "{app}"; DestName: "fail-for-test.txt"; B
 [InstallDelete]
 ; An earlier version's shortcuts: named MechWarrior 3 before the combined package became BattleTech, and the read-me's
 ; under the old name.
-Type: files; Name: "{autoprograms}\MechWarrior 3.lnk"; Check: not AloneShortcutsKept
-Type: files; Name: "{autodesktop}\MechWarrior 3.lnk"; Check: not AloneShortcutsKept
-Type: files; Name: "{autoprograms}\MechWarrior 3 Rebuild - Read me.lnk"; Check: not AloneShortcutsKept
+Type: files; Name: "{autoprograms}\{#OldShortcut}.lnk"; Check: not AloneShortcutsKept
+Type: files; Name: "{autodesktop}\{#OldShortcut}.lnk"; Check: not AloneShortcutsKept
+Type: files; Name: "{autoprograms}\{#OldReadmeShortcut}.lnk"; Check: not AloneShortcutsKept
 ; The launcher alone over an earlier package that carried the games (1.2.4 and before, or MW3 alone): their
 ; programs go, so the launcher does not start an old copy beside it; it downloads each game into its own folder
 ; (docs/launcher.md, Games on demand). Settings, pilots, saves, mods and the copied game files are in %APPDATA% and
@@ -117,11 +139,14 @@ Type: files; Name: "{app}\sw*.dll"
 [Icons]
 ; The launcher is the shortcut (each game is its own download, docs/launcher.md, Games on demand).
 Name: "{autoprograms}\{#Shortcut}"; Filename: "{app}\mw3launcher.exe"; WorkingDir: "{app}"; Comment: "{#ShortcutComment}"
-Name: "{autoprograms}\BattleTech - Read me"; Filename: "{app}\README.txt"
+Name: "{autoprograms}\{#ReadmeShortcut}"; Filename: "{app}\README.txt"
 Name: "{autodesktop}\{#Shortcut}"; Filename: "{app}\mw3launcher.exe"; WorkingDir: "{app}"; Comment: "{#ShortcutComment}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\mw3launcher.exe"; Description: "{cm:LaunchProgram,{#Shortcut}}"; Flags: nowait postinstall skipifsilent
+; The launcher's own update (2026-11-29): it runs this Setup with /SILENT /RELAUNCH, so no page and no Launch box; the
+; launcher opens again here, as the user who started the update (an all-users Setup runs elevated).
+Filename: "{app}\mw3launcher.exe"; Parameters: "--after-update"; Flags: nowait postinstall runasoriginaluser; Check: RelaunchAsked
 
 [UninstallDelete]
 ; Only what the installer put in {app}: the games' own subfolders there (each game's program and install\, put by
@@ -138,7 +163,7 @@ const
   OldDefaultName = 'MechWarrior 3 Rebuild';
   { The family folder's record (the kit's DESIGN.md, The family folder): where the games and the launcher go by
     default, the last install's pick. UTF-8 key=value lines: root=, scope=user|all, by=, at=. }
-  RootRecord = '{userappdata}\BattleTech\battletech-root.txt';
+  RootRecord = '{userappdata}\BattleTech\{#RootRecordName}';
   OldWait = 120;  { half-seconds for the old uninstaller to finish }
 
 var
@@ -158,6 +183,45 @@ begin
   Say(S);
   if Notes <> '' then Notes := Notes + #13#10#13#10;
   Notes := Notes + S;
+end;
+
+{ The launcher's own update asked to be opened again (/RELAUNCH, sdl_update.cpp), in a silent run only. }
+function RelaunchAsked: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if not WizardSilent then Exit;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then Result := True;
+end;
+
+{ Started by a launcher's own update (2026-11-29): this Setup run from the folder every launcher downloads its
+  update into, %TEMP%\{#UpdateFolder}, with this AppId already installed. A player never opens a Setup there, so
+  its pages are skipped and the install goes to the copy's own folder and scope; the launcher opens again at the end.
+  A launcher from 2.3.1 asks for this itself (/SILENT /RELAUNCH); this covers 2.3.0 and older, which start the
+  Setup with no arguments. Run from anywhere else (Downloads), every page shows. }
+var
+  LauncherUpdateKnown, LauncherUpdateIs: Boolean;
+function LauncherUpdate(): Boolean;
+var
+  Dir, Temp: String;
+begin
+  if not LauncherUpdateKnown then begin
+    LauncherUpdateKnown := True;
+    Dir := RemoveBackslash(ExtractFileDir(ExpandConstant('{srcexe}')));
+    Temp := RemoveBackslash(GetTempDir());
+    LauncherUpdateIs := (CompareText(ExtractFileName(Dir), '{#UpdateFolder}') = 0) and
+                        ((CompareText(ExtractFileDir(Dir), Temp) = 0) or (CompareText(ExtractFileName(ExtractFileDir(Dir)), 'Temp') = 0)) and
+                        (RegKeyExists(HKCU, OwnKey) or RegKeyExists(HKLM, OwnKey));
+    if LauncherUpdateIs then Say('started by a launcher''s update (' + Dir + ', this launcher installed): no pages');
+  end;
+  Result := LauncherUpdateIs;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := LauncherUpdate();
 end;
 
 function HiveName(Root: Integer): String;
@@ -464,8 +528,8 @@ begin
     Programs := ExpandConstant('{commonprograms}');
     Desktop := ExpandConstant('{commondesktop}');
   end;
-  Repoint(Programs + '\MechWarrior 3.lnk', Launcher, Game);
-  Repoint(Desktop + '\MechWarrior 3.lnk', Launcher, Game);
+  Repoint(Programs + '\{#OldShortcut}.lnk', Launcher, Game);
+  Repoint(Desktop + '\{#OldShortcut}.lnk', Launcher, Game);
   RepointPins(Launcher, Game);
 end;
 
@@ -488,4 +552,11 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = wpFinished) and (Notes <> '') then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + Notes;
+  { A launcher's update: a page shown anyway (one ShouldSkipPage is not asked about) and the last one go on by
+    themselves, the last with its Launch box ticked, so the launcher opens again. }
+  if LauncherUpdate() and not WizardSilent and (CurPageID <> wpInstalling) then begin
+    Say('a launcher''s update: page ' + IntToStr(CurPageID) + ' goes on by itself');
+    { Posted, not called: a click made inside a page change (the next page's, nested in this one's) is ignored. }
+    PostMessage(WizardForm.NextButton.Handle, $00F5 { BM_CLICK }, 0, 0);
+  end;
 end;

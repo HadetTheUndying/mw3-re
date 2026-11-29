@@ -32,6 +32,9 @@ param(
   [string]$LogText,
   [string]$Mw3AppId,
   [string]$Mw3Dir,
+  [string]$Shortcut = 'BattleTech',         # a twin's: 'BattleTech <word>' (installer.iss /DTwin)
+  [string]$OldShortcut = 'MechWarrior 3',   # likewise 'MechWarrior 3 <word>'
+  [string]$RootRecord = (Join-Path $env:APPDATA 'BattleTech\battletech-root.txt'),  # a twin's: battletech-root-<word>.txt
   [switch]$Breaks
 )
 $ErrorActionPreference = 'Stop'
@@ -98,9 +101,9 @@ if ($Hive -ne 'None') {
     Add-Check 'one launcher registration (none in the other hive)' { param($h) -not (Reg-Dir $h $LauncherAppId) } (Other $Hive) $Hive
   }
   Add-Check 'its uninstaller in its folder' { param($d) @(Get-ChildItem -LiteralPath $d -Filter 'unins*.exe' -ErrorAction SilentlyContinue).Count -ge 1 } $Dir "$Dir-wrong"
-  Add-Check 'Start-menu shortcut to it' { param($t) Same (Lnk-Target (Join-Path (Programs $Hive) 'BattleTech.lnk')) $t } "$Dir\mw3launcher.exe" "$Dir-wrong\mw3launcher.exe"
+  Add-Check 'Start-menu shortcut to it' { param($t) Same (Lnk-Target (Join-Path (Programs $Hive) "$Shortcut.lnk")) $t } "$Dir\mw3launcher.exe" "$Dir-wrong\mw3launcher.exe"
   if ($Desktop) {
-    Add-Check 'desktop shortcut to it' { param($t) Same (Lnk-Target (Join-Path (Desktop-Dir $Hive) 'BattleTech.lnk')) $t } "$Dir\mw3launcher.exe" "$Dir-wrong\mw3launcher.exe"
+    Add-Check 'desktop shortcut to it' { param($t) Same (Lnk-Target (Join-Path (Desktop-Dir $Hive) "$Shortcut.lnk")) $t } "$Dir\mw3launcher.exe" "$Dir-wrong\mw3launcher.exe"
   }
 }
 if ($Dir) {
@@ -110,9 +113,9 @@ if ($Dir) {
   }
 }
 if ($Recorded) {
-  # %APPDATA%\BattleTech\battletech-root.txt (UTF-8 key=value; the kit's DESIGN.md, The family folder).
+  # %APPDATA%\BattleTech\battletech-root.txt (UTF-8 key=value; the kit's DESIGN.md, The family folder), or a twin's.
   function Record-Says([string]$key) {
-    $f = Join-Path $env:APPDATA 'BattleTech\battletech-root.txt'
+    $f = $RootRecord
     if (-not (Test-Path -LiteralPath $f)) { return $null }
     foreach ($l in [IO.File]::ReadAllLines($f, [Text.Encoding]::UTF8)) { if ($l.StartsWith("$key=")) { return $l.Substring($key.Length + 1) } }
     return $null
@@ -135,7 +138,7 @@ if ($AloneKept) {
   $aloneHive = Reg-Hive $SharedAppId
   Add-Check 'MechWarrior 3 alone kept (its registration, its mw3.exe), its launcher gone' { param($d) $aloneHive -and (Same (Reg-Dir $aloneHive $SharedAppId) $d) -and (Test-Path -LiteralPath "$d\mw3.exe") -and -not (Test-Path -LiteralPath "$d\mw3launcher.exe") } $AloneKept "$AloneKept-wrong"
   if ($aloneHive) {
-    Add-Check 'MechWarrior 3 alone''s Start-menu shortcut to its mw3.exe' { param($t) Same (Lnk-Target (Join-Path (Programs $aloneHive) 'MechWarrior 3.lnk')) $t } "$AloneKept\mw3.exe" "$AloneKept\mw3launcher.exe"
+    Add-Check 'MechWarrior 3 alone''s Start-menu shortcut to its mw3.exe' { param($t) Same (Lnk-Target (Join-Path (Programs $aloneHive) "$OldShortcut.lnk")) $t } "$AloneKept\mw3.exe" "$AloneKept\mw3launcher.exe"
   }
 }
 if ($Failed) {

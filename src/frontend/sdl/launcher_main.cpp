@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
   // the programs get; this process reads none of the kit's RE_LAUNCHER checks.
   SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "RE_LAUNCHER", *MW3_VERSION ? MW3_VERSION : "1", true);
   sdlfe::LauncherOptions o;
-  bool windowed = false, window_given = false, hidden_log = false;
+  bool windowed = false, window_given = false, hidden_log = false, after_update = false;
   for (int i = 1; i < argc; ++i) {
     const std::string s = argv[i];
     auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -133,10 +133,12 @@ int main(int argc, char** argv) {
     else if (s == "--launcher-play") o.play = true;
     else if (s == "--launcher-mw1") o.play_mw1 = true;
     else if (s == "--launcher-pm") o.play_pm = true;
+    else if (s == "--after-update") after_update = true;  // opened again by its own Setup (installer.iss, /RELAUNCH)
     else {
       std::fprintf(stderr,
                    "usage: mw3launcher [--version] [--write-dir DIR] [--windowed | --window WxH] [--nosound] [--hidden] [--no-import]\n"
-                   "    [--launcher-shot FILE [--launcher-screen main|setup|work|notes|found]] [--launcher-play] [--launcher-mw1]\n");
+                   "    [--launcher-shot FILE [--launcher-screen main|setup|work|notes|found]] [--launcher-play] [--launcher-mw1]\n"
+                   "    [--after-update]\n");
       return 2;
     }
   }
@@ -162,6 +164,7 @@ int main(int argc, char** argv) {
   sdlfe::own::repair_old_names(o.write_dir);
   sdlfe::clear_update_leftovers();  // a portable copy's files its last update replaced (sdl_update.h)
   std::printf("mw3launcher (MechWarrior 3 rebuild) %s, write dir %s\n", MW3_VERSION, o.write_dir.c_str());
+  if (after_update) std::printf("mw3: launcher: update: now %s, opened again by its Setup\n", MW3_VERSION);
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install("mw3launcher", o.write_dir + "/mw3launcher.log", true);
   if (!appimage_kept.empty()) std::printf("mw3: launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).
