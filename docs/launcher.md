@@ -1950,8 +1950,10 @@ Program Files and `AppData\Local\Programs` has pins going to the removed copy. A
 is the Setup's registered install (`sdlfe::registered_scope`, the same check the self-update uses) looks at the
 user's taskbar pins (`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`). A pin to an
 `mw3launcher.exe` that no longer exists, and isn't this one, now goes here: its target, its working folder, and its
-icon when the icon was the old program's (`sdlfe::pins`, `launcher_pins.cpp`). A pin to a copy that still exists,
-or to a game, is left alone. A portable or development copy never changes pins. Neither does a twin (a stand-in
+icon when the icon was the old program's (`sdlfe::pins`, `launcher_pins.cpp`). Missing means gone, not
+unreachable: the target must be on a local drive that is mounted now (`GetDriveTypeW`). A pin to a copy on an
+unplugged USB drive, a drive letter not mounted now, a mapped network drive or a `\\server\` share is left alone,
+as is a pin to a copy that still exists or to a game. A portable or development copy never changes pins. Neither does a twin (a stand-in
 `MW3_LAUNCHER_APP_ID`): it looks only in `MW3_PINS_DIR`, a check's folder. Tests:
 `launcher_pins_to_a_missing_launcher_only` (the rule) and, on Windows, `launcher_pins_repointed_on_windows`
 (real shortcut files in a scratch folder, and the folder a twin looks in).

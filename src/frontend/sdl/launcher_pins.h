@@ -7,9 +7,17 @@
 
 namespace sdlfe::pins {
 
-// A pin to `target` goes to `own_exe` now: it names this program (mw3launcher.exe, in any case) in a folder that no
-// longer has it, and that folder is not this one.
-bool needs_repoint(const std::string& target, bool target_exists, const std::string& own_exe);
+// Where a pin's target lives. Only a mounted local drive can say a program is really gone: an unplugged USB drive, a
+// drive letter not mounted now or a network share (mapped or \\server\) only can't be reached.
+enum class Root { local, absent, remote };
+
+// A pin to `target` goes to `own_exe` now: it names this program (mw3launcher.exe, in any case) on a local drive
+// that is there (`root`; never a \\ path) in a folder that no longer has it, and that folder is not this one.
+bool needs_repoint(const std::string& target, bool target_exists, Root root, const std::string& own_exe);
+
+// Windows: the drive `target` is on, by GetDriveTypeW (no root or unknown: absent; a network drive or a \\ path:
+// remote). Elsewhere: local.
+Root root_of(const std::string& target);
 
 // Every shortcut in `dir` that needs_repoint, pointed at `own_exe` (its working folder too, and its icon when that
 // was the old program's), each one said; the number changed. Windows only: elsewhere none.

@@ -34,9 +34,10 @@ std::string slashes(std::string s) {
 }
 }  // namespace
 
-bool needs_repoint(const std::string& target, bool target_exists, const std::string& own_exe) {
-  if (target.empty() || own_exe.empty() || target_exists) return false;
+bool needs_repoint(const std::string& target, bool target_exists, Root root, const std::string& own_exe) {
+  if (target.empty() || own_exe.empty() || target_exists || root != Root::local) return false;
   const std::string t = lower(slashes(target));
+  if (t.rfind("\\\\", 0) == 0) return false;  // a share (or \\?\): never judged from here
   const size_t cut = t.find_last_of('\\');
   if ((cut == std::string::npos ? t : t.substr(cut + 1)) != "mw3launcher.exe") return false;
   return t != lower(slashes(own_exe));
@@ -62,7 +63,8 @@ bool repoint_one(const fs::path& lnk, const std::string& own_exe) {
         SUCCEEDED(link->GetPath(target, MAX_PATH * 4, nullptr, 0))) {
       std::error_code ec;
       const std::string old = narrow(target);
-      if (needs_repoint(old, fs::exists(fs::path(target), ec), own_exe)) {
+      const Root root = root_of(old);  // first: an absent drive is never asked about the file
+      if (needs_repoint(old, root == Root::local && fs::exists(fs::path(target), ec), root, own_exe)) {
         const fs::path to = fs::u8path(own_exe);
         link->SetPath(to.wstring().c_str());
         link->SetWorkingDirectory(to.parent_path().wstring().c_str());
@@ -79,6 +81,18 @@ bool repoint_one(const fs::path& lnk, const std::string& own_exe) {
   return changed;
 }
 }  // namespace
+
+Root root_of(const std::string& target) {
+  const std::string t = slashes(target);
+  if (t.rfind("\\\\", 0) == 0) return Root::remote;
+  if (t.size() < 2 || t[1] != ':') return Root::absent;  // not a drive path: nothing to judge by
+  const wchar_t drive[] = {static_cast<wchar_t>(t[0]), L':', L'\\', 0};
+  switch (GetDriveTypeW(drive)) {
+    case DRIVE_FIXED: case DRIVE_REMOVABLE: case DRIVE_CDROM: case DRIVE_RAMDISK: return Root::local;
+    case DRIVE_REMOTE: return Root::remote;
+    default: return Root::absent;  // DRIVE_NO_ROOT_DIR, DRIVE_UNKNOWN
+  }
+}
 
 int repoint_missing(const std::string& dir, const std::string& own_exe) {
   std::error_code ec;
@@ -106,6 +120,7 @@ std::string start_dir() {
   return dir;
 }
 #else
+Root root_of(const std::string&) { return Root::local; }
 int repoint_missing(const std::string&, const std::string&) { return 0; }
 std::string start_dir() { return std::string(); }
 #endif

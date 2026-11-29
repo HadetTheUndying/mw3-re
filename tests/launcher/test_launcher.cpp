@@ -5384,14 +5384,22 @@ TEST(sdl_program_launcher_whats_new_after_an_update) {
 #include "frontend/sdl/launcher_pins.h"
 TEST(launcher_pins_to_a_missing_launcher_only) {
   using sdlfe::pins::needs_repoint;
+  using sdlfe::pins::Root;
+  const Root here = Root::local;
   const std::string own = "C:\\Users\\p\\AppData\\Local\\Programs\\BattleTech\\mw3launcher.exe";
-  EXPECT(needs_repoint("C:\\Program Files\\BattleTech\\mw3launcher.exe", false, own));
-  EXPECT(needs_repoint("C:/PROGRAM FILES/BattleTech/MW3Launcher.EXE", false, own));  // any case, either slash
-  EXPECT(!needs_repoint("C:\\Program Files\\BattleTech\\mw3launcher.exe", true, own));  // still there: the player's
-  EXPECT(!needs_repoint("C:\\Program Files\\BattleTech\\mw3.exe", false, own));  // a game's pin, not ours
-  EXPECT(!needs_repoint("C:\\Old\\mw3launcher.exe.bak", false, own) && !needs_repoint("C:\\Old\\notmw3launcher.exe", false, own));
-  EXPECT(!needs_repoint("c:/users/P/AppData/Local/Programs/BattleTech/MW3LAUNCHER.exe", false, own));  // this one
-  EXPECT(!needs_repoint("", false, own) && !needs_repoint("C:\\Old\\mw3launcher.exe", false, ""));
+  EXPECT(needs_repoint("C:\\Program Files\\BattleTech\\mw3launcher.exe", false, here, own));
+  EXPECT(needs_repoint("C:/PROGRAM FILES/BattleTech/MW3Launcher.EXE", false, here, own));  // any case, either slash
+  EXPECT(!needs_repoint("C:\\Program Files\\BattleTech\\mw3launcher.exe", true, here, own));  // still there: the player's
+  EXPECT(!needs_repoint("C:\\Program Files\\BattleTech\\mw3.exe", false, here, own));  // a game's pin, not ours
+  EXPECT(!needs_repoint("C:\\Old\\mw3launcher.exe.bak", false, here, own) && !needs_repoint("C:\\Old\\notmw3launcher.exe", false, here, own));
+  EXPECT(!needs_repoint("c:/users/P/AppData/Local/Programs/BattleTech/MW3LAUNCHER.exe", false, here, own));  // this one
+  EXPECT(!needs_repoint("", false, here, own) && !needs_repoint("C:\\Old\\mw3launcher.exe", false, here, ""));
+  // Unreachable is not gone: a portable copy on an unplugged USB drive (a letter not mounted now), a mapped network
+  // drive, a \\server\ share (even said to be local) are left.
+  EXPECT(!needs_repoint("F:\\BattleTech\\mw3launcher.exe", false, Root::absent, own));
+  EXPECT(!needs_repoint("Z:\\Games\\BattleTech\\mw3launcher.exe", false, Root::remote, own));
+  EXPECT(!needs_repoint("\\\\server\\games\\BattleTech\\mw3launcher.exe", false, here, own));
+  EXPECT(!needs_repoint("//server/games/BattleTech/mw3launcher.exe", false, here, own));
 }
 
 #if defined(_WIN32)
@@ -5468,6 +5476,25 @@ TEST(launcher_pins_repointed_on_windows) {
   EXPECT(same_path(read_link(dir / "pins" / "MechWarrior 3.lnk").target, game));
   EXPECT(same_path(read_link(dir / "pins" / "This one.lnk").target, own));
   EXPECT(sdlfe::pins::repoint_missing((dir / "pins").u8string(), own.u8string()) == 0);  // once only
+
+  // The drive a target is on: this one local, a letter nothing is mounted on absent, a share remote; a pin to the
+  // unmounted letter is left.
+  using sdlfe::pins::Root;
+  EXPECT(sdlfe::pins::root_of(own.u8string()) == Root::local);
+  EXPECT(sdlfe::pins::root_of("\\\\server\\games\\mw3launcher.exe") == Root::remote);
+  const DWORD mounted = GetLogicalDrives();
+  char free_letter = 0;
+  for (char l = 'Z'; l >= 'D' && !free_letter; --l)
+    if (!(mounted & (1u << (l - 'A')))) free_letter = l;
+  EXPECT(free_letter != 0);
+  if (free_letter) {
+    const std::string away = std::string(1, free_letter) + ":\\BattleTech\\mw3launcher.exe";
+    std::printf("  unmounted drive: %s\n", away.c_str());
+    EXPECT(sdlfe::pins::root_of(away) == Root::absent);
+    EXPECT(make_link(dir / "pins" / "On a USB drive.lnk", fs::u8path(away)));
+    EXPECT(sdlfe::pins::repoint_missing((dir / "pins").u8string(), own.u8string()) == 0);
+    EXPECT(same_path(read_link(dir / "pins" / "On a USB drive.lnk").target, fs::u8path(away)));
+  }
   if (SUCCEEDED(init)) CoUninitialize();
 
   // Where the start looks: a check's folder when named; never the user's own for a twin.
