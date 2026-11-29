@@ -2185,7 +2185,14 @@ void Launcher::run_mw1_remake() {
   for (const std::string& a : args) raw.push_back(a.c_str());
   raw.push_back(nullptr);
   if (running(2)) return;
-  SDL_Process* p = SDL_CreateProcess(raw.data(), false);
+  SDL_Process* p = nullptr;
+  {
+    const SDL_PropertiesID props = SDL_CreateProperties();  // SDL_CreateProcess(raw, false), with its environment
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, raw.data());
+    const sdlfe::ChildEnv own(props, args.front());
+    p = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+  }
   if (!p) {
     status_ = std::string("MechWarrior 1 did not start: ") + SDL_GetError(), status_good_ = false;
     std::printf("mw3: launcher: %s\n", status_.c_str());
@@ -2459,7 +2466,11 @@ void Launcher::run_kit(int i, bool set_up) {
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
     SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
   }
-  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_Process* p = nullptr;
+  {
+    const sdlfe::ChildEnv own(props, bin);
+    p = SDL_CreateProcessWithProperties(props);
+  }
   SDL_DestroyProperties(props);
   if (captured) SDL_CloseIO(io);  // the game holds its own copy
   if (!p) {
@@ -2750,7 +2761,10 @@ void Launcher::start_game(bool pm) {
   // A game the launcher installed runs from its own folder: nothing to wait for (sdl_games.h).
   run.mount = sdlfe::games::in_own_mount(args.front());
   SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", run.mount ? "1" : "", true);
-  run.p = SDL_CreateProcessWithProperties(props);
+  {
+    const sdlfe::ChildEnv own(props, args.front());
+    run.p = SDL_CreateProcessWithProperties(props);
+  }
   SDL_DestroyProperties(props);
   if (!run.p) {
     status_ = run.name + " did not start: " + SDL_GetError(), status_good_ = false;

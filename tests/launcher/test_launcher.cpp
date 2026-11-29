@@ -640,7 +640,8 @@ LauncherRun run_launcher_with(const std::string& name, const std::string& script
     for (size_t at; (at = body.find("STATUS")) != std::string::npos;)  // the game's status line, beside the ready file
       body.replace(at, 6, "R=; P=; for A in \"$@\"; do [ \"$P\" = --ready-file ] && R=$A; P=$A; done; "
                           "printf 'Importing your movies (first start only): 3 of 19...' > \"$R.status\"");
-    sh << "#!/bin/sh\n" << kAsksAsMw3 << "printf '%s\\n' \"$@\" > \"" << dir << "/args.txt\"\n" << body << "\n: > \"" << done << "\"\n" << kVersionLine;
+    // TEST_ENV_DUMP: each call's environment, its first argument on the first line (a file a call)
+    sh << "#!/bin/sh\n" << "[ -n \"$TEST_ENV_DUMP\" ] && { echo \"call: $1\"; env; } > \"$TEST_ENV_DUMP.$$\"\n" << kAsksAsMw3 << "printf '%s\\n' \"$@\" > \"" << dir << "/args.txt\"\n" << body << "\n: > \"" << done << "\"\n" << kVersionLine;
   }
   std::filesystem::permissions(game, std::filesystem::perms::owner_all, ec);
   setenv("MW3_GAME_BIN", game.c_str(), 1);
@@ -668,6 +669,50 @@ LauncherRun run_launcher_with(const std::string& name, const std::string& script
 }
 bool has(const std::string& text, const char* what) { return text.find(what) != std::string::npos; }
 }  // namespace
+
+// The AppImage runtime's variables never reach a program the launcher starts (2026-11-28, bt dev 3: a game that
+// trusted APPIMAGE took itself for the launcher's AppImage), its --status as well as its start; an entry of a list
+// that points into the mount goes, the rest of the list stays. A program inside the launcher's own mount (MechWarrior
+// 3 alone's AppImage) is that AppImage: it gets them as they were.
+TEST(sdl_program_launcher_keeps_the_appimage_from_its_games) {
+  const char* const kRuntime[] = {"APPIMAGE", "APPDIR", "ARGV0", "OWD"};
+  for (const bool own : {false, true}) {
+    const std::string name = own ? "launcher_appimage_own" : "launcher_appimage", dir = std::string(MW3_TEST_TMP) + "/" + name;
+    const std::string mount = own ? dir : dir + "-mount", path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/bin:/bin";
+    const LauncherRun r = run_launcher_with(name, "READY\nsleep 1", nullptr,
+                                            {{"APPIMAGE", dir + "/BattleTech.AppImage"}, {"APPDIR", mount}, {"ARGV0", "BattleTech.AppImage"},
+                                             {"OWD", "/home/someone"}, {"LD_LIBRARY_PATH", mount + "/usr/lib:/keep/lib"},
+                                             {"PATH", mount + "/usr/bin:" + path}, {"XDG_DATA_DIRS", mount + "/usr/share"},
+                                             {"TEST_ENV_DUMP", dir + "-env"}});
+    std::error_code ec;
+    std::vector<std::string> calls;
+    for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(dir).parent_path(), ec))
+      if (e.path().filename().string().rfind(name + "-env.", 0) == 0) {
+        std::ifstream f(e.path());
+        calls.emplace_back((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        std::filesystem::remove(e.path(), ec);
+      }
+    int status = 0, play = 0, clean = 0, kept = 0;
+    for (const std::string& c : calls) {
+      status += c.rfind("call: --status", 0) == 0, play += c.rfind("call: --status", 0) != 0 && c.rfind("call: --setup", 0) != 0;
+      bool none = true, all = true;
+      for (const char* v : kRuntime) {
+        const bool there = c.find(std::string("\n") + v + "=") != std::string::npos;
+        none = none && !there, all = all && there;
+      }
+      clean += none && c.find("\nLD_LIBRARY_PATH=/keep/lib\n") != std::string::npos && c.find(mount + "/usr/bin") == std::string::npos &&
+               c.find("\nXDG_DATA_DIRS=") == std::string::npos && c.find("\nPATH=" + path + "\n") != std::string::npos;
+      kept += all && c.find("\nLD_LIBRARY_PATH=" + mount + "/usr/lib:/keep/lib\n") != std::string::npos &&
+              c.find("\nXDG_DATA_DIRS=" + mount + "/usr/share\n") != std::string::npos;
+    }
+    std::printf("%s: %zu calls (%d --status, %d starts): without the AppImage's %d, with them %d; logged %d\n", name.c_str(), calls.size(),
+                status, play, clean, kept, has(r.log, "kept from the programs it starts (the AppImage's): "));
+    EXPECT(r.exited && status >= 1 && play == 1);
+    EXPECT(own ? kept == static_cast<int>(calls.size()) : clean == static_cast<int>(calls.size()));
+    EXPECT(has(r.log, "kept from the programs it starts (the AppImage's): ") && has(r.log, "APPIMAGE") && has(r.log, "LD_LIBRARY_PATH"));
+  }
+}
+
 
 TEST(sdl_program_launcher_starts_mw3_as_its_own_program) {
   // The first frame at once, then 3 s of play: the launcher stays open beside the game, then quits at its end.

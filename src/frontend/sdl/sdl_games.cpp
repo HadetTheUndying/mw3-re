@@ -659,7 +659,16 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
   std::vector<const char*> argv{bin.c_str(), "--setup"};
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
-  SDL_Process* p = bin.empty() ? nullptr : SDL_CreateProcess(argv.data(), true);  // stdin and stdout ours
+  SDL_Process* p = nullptr;
+  if (!bin.empty()) {  // SDL_CreateProcess(argv, true): stdin and stdout ours; with its environment
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    const ChildEnv own(props, bin);
+    p = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+  }
   if (!p) return out->summary = std::string("It did not start: ") + SDL_GetError() + ".", false;
   SDL_IOStream* io = SDL_GetProcessOutput(p);
   std::string line;

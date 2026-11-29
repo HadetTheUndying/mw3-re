@@ -152,4 +152,19 @@ void write_update_note(const std::string& dir, const std::string& from, const st
 bool take_update_note(const std::string& dir, std::string* from, std::string* to, bool* github);
 int run_program(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran = nullptr, bool quits = false);
 
+// The AppImage runtime's variables (APPIMAGE, APPDIR, ARGV0, OWD, and any entry of a variable that points into APPDIR,
+// as LD_LIBRARY_PATH's or PATH's) kept from every program the launcher starts (2026-11-28: a game that trusts
+// APPIMAGE took itself for the launcher's AppImage, its folder guess and its UPDATE aimed at ours). Taken out of SDL's
+// environment, which the programs get; this process's own (getenv) keeps them. Once, at the start; the names it took.
+std::string keep_appimage_from_children();
+// A program inside this AppImage's own mount (MechWarrior 3 alone's AppImage: mw3 beside this launcher) is that
+// AppImage: it gets them back. On `props` while this lives.
+struct ChildEnv {
+  ChildEnv(SDL_PropertiesID props, const std::string& bin);
+  ~ChildEnv();
+  ChildEnv(const ChildEnv&) = delete;
+  ChildEnv& operator=(const ChildEnv&) = delete;
+  SDL_Environment* env = nullptr;
+};
+
 }  // namespace sdlfe

@@ -106,6 +106,7 @@ int main(int argc, char** argv) {
       break;
     }
 #endif
+  const std::string appimage_kept = sdlfe::keep_appimage_from_children();  // before any program is started
   sdlfe::LauncherOptions o;
   bool windowed = false, window_given = false, hidden_log = false;
   for (int i = 1; i < argc; ++i) {
@@ -158,6 +159,7 @@ int main(int argc, char** argv) {
   sdlfe::clear_update_leftovers();  // a portable copy's files its last update replaced (sdl_update.h)
   std::printf("mw3launcher (MechWarrior 3 rebuild) %s, write dir %s\n", MW3_VERSION, o.write_dir.c_str());
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install("mw3launcher", o.write_dir + "/mw3launcher.log", true);
+  if (!appimage_kept.empty()) std::printf("mw3: launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).
   if (!write_dir_given && !std::getenv("MW3_USUAL_FOLDER")) sdlfe::own::usual_folder("Pirate's Moon");
   read_config(o.write_dir, o);

@@ -1310,6 +1310,15 @@ up.
 - Quitting the launcher while games run leaves them running. An AppImage-mounted game (`in_own_mount`, a game
   beside the launcher in its AppImage): the launcher never ends from under it; a quit waits for it hidden
   (`mount_wait`, FIX (A)), and its crash box is the launcher's.
+- No AppImage's variables reach a program the launcher starts (2026-11-28, from bt dev 3's Revenge, whose install
+  kind trusted APPIMAGE and took itself for the launcher's AppImage: its folder guess, and its UPDATE aimed at ours).
+  At its start `keep_appimage_from_children` takes APPIMAGE, APPDIR, ARGV0 and OWD out of SDL's environment, which
+  every started program gets (games, their `--status`, `--setup` and `--update`, Setups, tools), and drops each entry
+  of another variable that points into APPDIR (LD_LIBRARY_PATH's, PATH's, XDG_DATA_DIRS'; one left empty goes). The
+  launcher's own `getenv` keeps them (its self-update, `in_own_mount`). A program inside its own mount (MechWarrior 3
+  alone's AppImage: mw3 beside the launcher is that AppImage) gets them back (`ChildEnv`). The log names what was
+  taken: "kept from the programs it starts (the AppImage's): ...". Test:
+  `sdl_program_launcher_keeps_the_appimage_from_its_games` (a stand-in writes each call's environment).
 - A kit game's output (2026-11-28): its stdout and stderr go to `<key>-output.log` in the launcher's data folder
   (replaced each start; until then the game inherited the launcher's own log). When it exits, its last 40 lines are
   copied into mw3launcher.log after "<game>'s last lines (<file>):". A non-zero exit within 10 s of its start
