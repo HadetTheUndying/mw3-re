@@ -1,6 +1,6 @@
 {
   "catalog": 1,
-  "revision": 13,
+  "revision": 14,
   "homes": [
     {"key": "gh", "releases": "https://api.github.com/repos/telltaleatheist/{repo}/releases?per_page={count}", "order": 1},
     {"key": "om", "releases": "https://git.owenmorgan.com/api/v1/repos/telltaleatheist/{repo}/releases?limit=40", "order": 2}
@@ -63,6 +63,7 @@
       "description": "MechWarrior (1989), reverse engineered and rebuilt. Built on Elthial's SDL port. Bring your own DOS copy.",
       "repo": "mech1-re", "report": "https://github.com/telltaleatheist/mech1-re/issues", "tag_prefix": "mw1r-v", "program": "mw1r",
       "assets": {"windows": "MW1-Rebuild-{tag}-win64.zip", "mac": "MW1-Rebuild-{tag}-mac.dmg", "linux": "MW1-Rebuild-{tag}-x86_64.AppImage"},
+      "files": {"windows": "Mech1-v{version}-win64.zip", "windows_setup": "Mech1-Setup-v{version}.exe", "mac": "Mech1-v{version}-mac.dmg", "linux": "Mech1-v{version}-x86_64.AppImage"},
       "badge": "badge_mw1o.png", "badge_sha256": "855d75c78f79bf568a6554abfcf24a4a7991e09abe3e952373c8fa89dbd2493b", "needs": [], "min_launcher": "1.5.2",
       "original": [
         {"url": "https://archive.org/download/msdos_MechWarrior_1989/MechWarrior_1989.zip",
