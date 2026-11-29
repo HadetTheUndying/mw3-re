@@ -343,7 +343,16 @@ try {
     switch ($c) {
       1 { Log 'case 1: all users, nothing before'
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
-          Expect '1 all users' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-Recorded') }
+          Expect '1 all users' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-Recorded', '-SetupLog', $r.Log, '-LogText', 'started by this account (')
+          # The over-the-shoulder check's own: elevated by the account that started it, its shared folder gone at once
+          # (another account starting it needs a second account: not run here).
+          $slog = [IO.File]::ReadAllText($r.Log)
+          $swap = @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'BattleTech-setup-*' -Directory -ErrorAction SilentlyContinue)
+          Expect-All '1 over the shoulder: none' ([ordered]@{
+            'the starting account is this one' = $slog.Contains('started by this account (')
+            'not taken for another account' = -not $slog.Contains('started by another account')
+            'no shared folder left in ProgramData' = ($swap.Count -eq 0)
+          }) $slog }
       2 { Log 'case 2: just me, nothing before'
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
           Expect '2 just me' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-Recorded') }

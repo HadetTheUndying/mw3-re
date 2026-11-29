@@ -20,7 +20,8 @@
 ;     its mw3.exe, so the game starts itself and its own update moves it.
 ;   - anything else: left alone, logged.
 ; This launcher's own registration in the other install mode (all users / only for me) is taken over the same way, so
-; a player has one launcher. Every step is logged (SetupLogging: %TEMP%\Setup Log <date>.txt). For checks: /DLauncherAppId=<guid> and
+; a player has one launcher; an all-users Setup elevated by another account's password reads and writes that
+; account's own copy and family record (docs/launcher.md, Over the shoulder). Every step is logged (SetupLogging: %TEMP%\Setup Log <date>.txt). For checks: /DLauncherAppId=<guid> and
 ; /DSharedAppId=<guid> (no braces) stand in for the real ones; /DFailForTest makes the install fail after its files.
 ; A twin (a check's stand-in AppId) also takes /DTwin=<word>: its shortcuts, the family record and the update folder
 ; it knows get names no player's install has ("BattleTech <word>", battletech-root-<word>.txt), so a check never
@@ -226,7 +227,102 @@ end;
 
 function HiveName(Root: Integer): String;
 begin
-  if (Root = HKCU) then Result := 'HKCU' else Result := 'HKLM';
+  if Root = HKCU then Result := 'HKCU' else if Root = HKU then Result := 'HKU' else Result := 'HKLM';
+end;
+
+// The account that started this Setup, when it is not this one (2026-11-30, over the shoulder): a standard user who
+// types an administrator's name and password gets an all-users Setup run as that administrator, whose HKCU and
+// userappdata are not the player's. ExecAsOriginalUser runs as the player: whoami's SID comes back through a file in
+// a fresh folder under commonappdata (Users may create files there), the player's %APPDATA% from their own registry.
+// The same account, or one it can't tell (Run as administrator: the original user is this one too): nothing changes,
+// logged. docs/launcher.md, The launcher's Setup.
+var
+  StarterKnown: Boolean;
+  StarterSid, StarterAppData, StarterSwap: String;
+
+// whoami /user /fo csv /nh: "name","S-1-5-..."
+function SidOf(const Line: String): String;
+var
+  I: Integer;
+begin
+  Result := Trim(Line);
+  I := Pos('","', Result);
+  if I > 0 then Result := Copy(Result, I + 3, MaxInt);
+  StringChangeEx(Result, '"', '', True);
+  Result := Trim(Result);
+  if Copy(Result, 1, 4) <> 'S-1-' then Result := '';
+end;
+
+function OwnSid(): String;
+var
+  Output: TExecOutput;
+  Code: Integer;
+begin
+  Result := '';
+  if ExecAndCaptureOutput(ExpandConstant('{sys}\whoami.exe'), '/user /fo csv /nh', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) and
+     (GetArrayLength(Output.StdOut) > 0) then Result := SidOf(Output.StdOut[0]);
+end;
+
+// That account's %APPDATA%: its User Shell Folders value, %USERPROFILE% from the machine's profile list.
+function AppDataOf(const Sid: String): String;
+var
+  Profile: String;
+begin
+  Result := '';
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + Sid, 'ProfileImagePath', Profile) then exit;
+  StringChangeEx(Profile, '%SystemDrive%', ExpandConstant('{sd}'), True);
+  Profile := RemoveBackslash(Profile);
+  if RegQueryStringValue(HKU, Sid + '\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders', 'AppData', Result) then
+    StringChangeEx(Result, '%USERPROFILE%', Profile, True);
+  if (Result = '') or (Pos('%', Result) > 0) then Result := Profile + '\AppData\Roaming';
+  Result := RemoveBackslash(Result);
+end;
+
+// True when another account started this Setup: StarterSid, StarterAppData and StarterSwap (the shared folder, removed
+// at the end) are then set.
+function Starter(): Boolean;
+var
+  Own, Sid, Swap, F: String;
+  Raw: AnsiString;
+  Code: Integer;
+begin
+  if not StarterKnown then begin
+    StarterKnown := True;
+    if IsAdminInstallMode then begin
+      Own := OwnSid();
+      Sid := '';
+      Swap := ExpandConstant('{commonappdata}\BattleTech-setup-') + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(Random(1000000));
+      F := Swap + '\starter.txt';
+      if CreateDir(Swap) and
+         ExecAsOriginalUser(ExpandConstant('{cmd}'), '/s /c ""' + ExpandConstant('{sys}\whoami.exe') + '" /user /fo csv /nh > "' + F + '""', '',
+                            SW_HIDE, ewWaitUntilTerminated, Code) and
+         LoadStringFromFile(F, Raw) then Sid := SidOf(String(Raw));
+      if (Own = '') or (Sid = '') then
+        Say('the account that started this Setup: unknown (this one ' + Own + '); nothing else read')
+      else if CompareText(Own, Sid) = 0 then
+        Say('started by this account (' + Own + ')')
+      else if not RegKeyExists(HKU, Sid) then
+        Say('started by ' + Sid + ', whose registry is not loaded: nothing else read')
+      else begin
+        StarterAppData := AppDataOf(Sid);
+        if StarterAppData = '' then Say('started by ' + Sid + ', whose profile is not listed: nothing else read')
+        else begin
+          StarterSid := Sid;
+          StarterSwap := Swap;
+          Say('started by another account: ' + Sid + ' (its AppData ' + StarterAppData + '); this Setup runs as ' + Own);
+        end;
+      end;
+      if StarterSwap = '' then DelTree(Swap, True, True, True);
+    end;
+  end;
+  Result := StarterSid <> '';
+end;
+
+// The family record: that account's, when another one started this Setup.
+function RootRecordPath(): String;
+begin
+  if Starter() then Result := StarterAppData + '\BattleTech\{#RootRecordName}'
+  else Result := ExpandConstant(RootRecord);
 end;
 
 { The old registration, wherever it is: the machine's (64- then 32-bit view), then the user's. }
@@ -279,7 +375,7 @@ var
   Root, Scope: String;
 begin
   Result := '';
-  if not LoadStringFromFile(ExpandConstant(RootRecord), Raw) then exit;
+  if not LoadStringFromFile(RootRecordPath(), Raw) then exit;
   Lines := TStringList.Create;
   try
     Lines.Text := UTF8Decode(Raw);
@@ -303,8 +399,9 @@ procedure WriteRoot();
 var
   Lines: TArrayOfString;
   Path, Tmp, Scope: String;
+  Code: Integer;
 begin
-  Path := ExpandConstant(RootRecord);
+  Path := RootRecordPath();
   Tmp := Path + '.tmp';
   if IsAdminInstallMode then Scope := 'all' else Scope := 'user';
   SetArrayLength(Lines, 4);
@@ -312,6 +409,18 @@ begin
   Lines[1] := 'scope=' + Scope;
   Lines[2] := 'by=launcher';
   Lines[3] := 'at=' + GetDateTimeString('yyyy/mm/dd', '-', ':');
+  if Starter() then begin
+    // Written by that account's own process, so the file is its own: copied from the shared folder.
+    Tmp := StarterSwap + '\{#RootRecordName}';
+    if SaveStringsToUTF8FileWithoutBOM(Tmp, Lines, False) and
+       ExecAsOriginalUser(ExpandConstant('{cmd}'), '/s /c "(if not exist "' + ExtractFileDir(Path) + '" mkdir "' + ExtractFileDir(Path) + '") & copy /y "' +
+                          Tmp + '" "' + Path + '.tmp" >nul && move /y "' + Path + '.tmp" "' + Path + '" >nul"', '', SW_HIDE, ewWaitUntilTerminated, Code) and
+       (Code = 0) and FileExists(Path) then
+      Say('the family folder recorded by the account that started this Setup: ' + Lines[0] + ' (' + Scope + ') in ' + Path)
+    else
+      Say('the family folder could not be recorded in ' + Path + ' by the account that started this Setup');
+    exit;
+  end;
   ForceDirectories(ExtractFileDir(Path));
   if SaveStringsToUTF8FileWithoutBOM(Tmp, Lines, False) and (not FileExists(Path) or DeleteFile(Path)) and RenameFile(Tmp, Path) then
     Say('the family folder recorded: ' + Lines[0] + ' (' + Scope + ')')
@@ -419,7 +528,7 @@ end;
 { A launcher registration taken over: in place (its registration and uninstaller only; the files are this install's
   now), or moved (its own uninstaller run once this install is in, then this install's shortcuts made again: that
   uninstaller removes the shortcuts of the same names). What names it in the log and on the last page. }
-procedure TakeOver(Root: Integer; const Key, Dir, Uninstaller, What: String);
+procedure TakeOver(Root: Integer; const Key, Dir, Uninstaller, What: String; AsStarter: Boolean);
 var
   App, Exe, Old: String;
   Code, I: Integer;
@@ -458,6 +567,13 @@ begin
       Note('The ' + What + ' installed for all users is still in ' + Dir + ' (' + SysErrorMessage(Code) + '). Remove it in Settings > Apps.');
       exit;
     end;
+  end else if AsStarter then begin
+    // Its own uninstaller as its own account: it removes that account's shortcuts and registration.
+    Say('running the ' + What + '''s uninstaller as the account that started this Setup: ' + Uninstaller);
+    if not ExecAsOriginalUser(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
+      Note('The ' + What + ' in ' + Dir + ' could not be removed (' + SysErrorMessage(Code) + '); remove it in Settings > Apps.');
+      exit;
+    end;
   end else begin
     Say('running the ' + What + '''s uninstaller: ' + Uninstaller);
     if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
@@ -479,7 +595,9 @@ begin
     CreateShellLink(ExpandConstant('{autoprograms}\{#Shortcut}.lnk'), '{#ShortcutCommentPas}', Exe, '', App, '', 0, SW_SHOWNORMAL);
   if WizardIsTaskSelected('desktopicon') and not FileExists(ExpandConstant('{autodesktop}\{#Shortcut}.lnk')) then
     CreateShellLink(ExpandConstant('{autodesktop}\{#Shortcut}.lnk'), '{#ShortcutCommentPas}', Exe, '', App, '', 0, SW_SHOWNORMAL);
-  RepointPins(Old, Exe);
+  // Pins are in the player's profile: this account's, or left to the launcher's first start as that account.
+  if AsStarter then Say('that account''s taskbar pins to ' + Old + ' left as they are')
+  else RepointPins(Old, Exe);
 end;
 
 { This launcher installed in the other mode: an all-users install takes over this user's own copy, one launcher
@@ -488,8 +606,17 @@ end;
 procedure TakeOverOtherMode();
 var
   Root: Integer;
-  Dir, Uninstaller: String;
+  Key, Dir, Uninstaller: String;
 begin
+  // Over the shoulder: the player's own copy (their HKU), as HKCU's would be had they an administrator's rights.
+  if IsAdminInstallMode and Starter() then begin
+    Key := StarterSid + '\' + OwnKey;
+    if RegQueryStringValue(HKU, Key, 'Inno Setup: App Path', Dir) then begin
+      if not RegQueryStringValue(HKU, Key, 'UninstallString', Uninstaller) then Uninstaller := '';
+      Say('this launcher is also installed only for the account that started this Setup (HKU\' + StarterSid + '): ' + RemoveBackslash(Dir));
+      TakeOver(HKU, Key, RemoveBackslash(Dir), RemoveQuotes(Uninstaller), 'BattleTech launcher (that account''s own)', True);
+    end;
+  end;
   if IsAdminInstallMode then Root := HKCU else Root := HKLM64;
   if not RegQueryStringValue(Root, OwnKey, 'Inno Setup: App Path', Dir) then begin
     if IsAdminInstallMode or not RegQueryStringValue(HKLM32, OwnKey, 'Inno Setup: App Path', Dir) then exit;
@@ -503,7 +630,7 @@ begin
   if not RegQueryStringValue(Root, OwnKey, 'UninstallString', Uninstaller) then Uninstaller := '';
   Uninstaller := RemoveQuotes(Uninstaller);
   Say('this launcher is also installed in the other mode (' + HiveName(Root) + '): ' + Dir);
-  TakeOver(Root, OwnKey, Dir, Uninstaller, 'BattleTech launcher (' + HiveName(Root) + ')');
+  TakeOver(Root, OwnKey, Dir, Uninstaller, 'BattleTech launcher (' + HiveName(Root) + ')', False);
 end;
 
 { MechWarrior 3 alone's folder: only the launcher it carried goes, its shortcuts to the game itself. }
@@ -544,8 +671,13 @@ begin
   WriteRoot();
   TakeOverOtherMode();
   if not OldFound then exit;
-  if OldShape = 'launcher' then TakeOver(OldRoot, OldKey, OldDir, OldUninstaller, 'earlier BattleTech launcher')
+  if OldShape = 'launcher' then TakeOver(OldRoot, OldKey, OldDir, OldUninstaller, 'earlier BattleTech launcher', False)
   else if OldShape = 'alone' then HandOverAlone();
+end;
+
+procedure DeinitializeSetup();
+begin
+  if StarterSwap <> '' then DelTree(StarterSwap, True, True, True);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

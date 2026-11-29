@@ -2011,6 +2011,24 @@ not registered (another AppId), gets the pages; its variant runs the twin Setup 
 `%TEMP%\MW3-Rebuild-update-Twin` (no pages, 9.0.1 installed, the launcher reopened) and from elsewhere (waiting
 on its pages, stopped by its id, nothing installed).
 
+**Over the shoulder (2026-11-30).** A standard user who picks "all users" types an administrator's name and
+password, and the Setup then runs as that administrator: its HKCU and `%APPDATA%` are the administrator's, not the
+player's. So an all-users Setup first asks who started it. `ExecAsOriginalUser` runs `whoami /user` as the
+starting account, into a fresh `BattleTech-setup-<time>` folder under ProgramData (Users may create files there;
+the folder is removed at the end). That SID is compared with the Setup's own. When they differ, three things use
+the starting account instead of the administrator:
+- **The launcher's other-mode copy.** `TakeOverOtherMode` also reads `HKU\<SID>`. The player's own (only for me)
+  copy is taken over like HKCU's: the same folder in place, or its uninstaller run as that account.
+- **The family record.** It is read from that account's `%APPDATA%\BattleTech`, found from its User Shell Folders
+  and the machine's profile list, not from cmd, whose code page would spoil a name. It is written there by that
+  account's own process (copied from the shared folder), so the file is the player's.
+- **The taskbar pins.** They are left as they are, for the launcher's first start as that account.
+The same account (an administrator who elevated) or one the Setup can't tell (Run as administrator, where the
+original user is the administrator too; any step that fails): nothing changes, and the log says which.
+Uninstalling reads nothing of the player's. Case 1 checks the same-account path ("started by this account", no
+shared folder left). A real second account is needed for the over-the-shoulder path itself, and it is not run
+by the cases. The old shared registration (`ReadOld`) still reads only HKCU and HKLM.
+
 ## Two homes for every release (2026-11-22)
 
 Every family repo and its releases (with `SHA256SUMS`) are copied from GitHub
