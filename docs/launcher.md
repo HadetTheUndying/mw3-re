@@ -2468,8 +2468,9 @@ the movies again, once, there.
 
 - **A card's first DOWNLOAD** asks where (confirm 7: CHANGE FOLDER, then
   DOWNLOAD, large, amber and focused in the middle, then BACK; INSTALL of the
-  game files is laid out the same, `add_go`, 2026-11-24), the default being the games folder above. The program goes under
-  the picked folder as under the games folder (`<folder>/<key>`), and the
+  game files is laid out the same, `add_go`, 2026-11-24), the default being the games folder above. The program went under
+  the picked folder as under the games folder (`<folder>/<key>`; from 2.3.0
+  directly in `<folder>/<Game>`, The game's folder below), and the
   folder is kept in mw3.cfg as `games_<key>=` (mw3, pm, mw1), read at every
   start (in a game's own setup too). UPDATE goes where the game is, unasked.
   INSTALL FROM A DOWNLOADED FILE still installs into the games folder and forgets a picked
@@ -2516,3 +2517,49 @@ game files' pick); shots `--launcher-screen place`, `found` (`mw1found` and
 `mw1origfound` until b5). Test: `sdl_program_launcher_finds_the_game_then_plays` (CHANGE
 FOLDER into a folder holding someone's file; someone's own `MechWarrior 3`
 folder refused), the screens test and PM's GAME FILES test (the headers).
+
+### The game's folder (2026-11-28)
+
+From 2.3.0 a game's program goes directly in its folder L: the family
+folder's `<root>/<Game>` (`rekit::family_root`, its catalog name), or
+INSTALL TO's `<picked>/<Game>`. Its files and the game files sit together
+there (`install/`, `music/`, `video/`). INSTALL TO shows the chosen folder
+and why it was chosen. Every swap is renames inside L
+(`.rebuild-part`, `.rebuild-old`, `.rebuild-gone`), the launcher's record
+going in last and out first, so a stop part way is mended at the next start
+(`mend`): the new copy whole if its record is in, else the old one back.
+
+**Older copies move in at their next UPDATE** ("remove the old one,
+transfer old saves over"): 2.x's `games/<key>` and INSTALL TO's
+`<picked>/<Game>/<key>`, the latter put aside as `L/.rebuild-older` first
+(a program may share the key's name: `mw3` on Linux). `finish_move` removes
+the older copy only when L's program answers `--status` for the game with
+its files ready and the older one carries the launcher's record. Its data
+comes first: `install/`, `music/`, `video/`, and anything its
+`rebuild-files.sha256` doesn't list (without one, anything the new copy
+lacks). Each is copied into L as `<name>.part`, checked file by file
+(SHA-256) and renamed in. Never only moved. If L holds that name already
+and differs, the older copy stays whole and the log says so. The game's
+`install=` follows before the older copy goes. A move a stop left is
+finished at the next start. An older games folder holding nothing but its
+mark afterwards goes too. If L holds something not ours, the update stays in
+the older place, logged.
+
+**Data is told from the program by the file list.** A package without its
+own `rebuild-files.sha256` gets one at install (before the record), so
+in-place updates carry what the game wrote beside its program into the new
+copy (checked the same way), and UNINSTALL leaves it. UNINSTALL takes the
+record, the program and the list. A player's `install/`, `music/` or `video/`
+stays, in L and in an older `games/<key>` alike, and a bare L goes with its
+marks.
+
+**No leftovers of the launcher's own:** at every start the downloaded update
+an hour old in the temp folder's `MW3-Rebuild-update` is removed, and so is
+a `.old` or `.new` beside the running app or AppImage that a swap could not
+remove (only ours: an AppImage file, or a folder holding our launcher). A
+portable copy's replaced files go by their list as before.
+
+Tests: `sdl_program_launcher_moves_its_copies_into_the_game_folder`
+(default, picked, stranger, differs, stopped, not_ready, swap, in_l, the
+download cleanup), `sdl_games_uninstall_keeps_the_players_files`,
+`sdl_games_move_leaves_no_bare_games_folder`, and nine breaks.

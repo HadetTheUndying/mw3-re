@@ -717,6 +717,16 @@ Moved finish_move(const std::string& folder, u::Game g, const std::string& old_i
   if (ec) return m.words = "the older copy at " + old + " could not be moved aside (" + ec.message() + ")", m;
   fs::remove_all(aside, ec);  // a failure leaves .old, cleared by the next try
   m.removed = true;
+  // An older launcher's games folder left with nothing but its mark (every copy moved out): gone too, no clutter.
+  if (const fs::path up = from.parent_path(); up != to && fs::is_regular_file(up / kRootMark, ec) && !fs::exists(up / rekit::kGameFolderMark, ec)) {
+    bool bare = true;
+    for (const auto& e : fs::directory_iterator(up, ec))
+      if (const fs::path n = e.path().filename(); n != fs::path(kRootMark) && n != fs::path(".DS_Store")) bare = false;
+    if (bare && !ec) {
+      for (const char* n : {kRootMark, ".DS_Store"}) fs::remove(up / n, ec);
+      if (fs::remove(up, ec)) std::printf("mw3: launcher: games: the older games folder %s, empty now, removed\n", up.string().c_str());
+    }
+  }
   m.words = "the older copy at " + old + " removed (the new one in " + folder + " answered, its files ready" +
             (m.carried.empty() ? std::string(")") : "; carried over and checked first: " + [&] {
               std::string l;

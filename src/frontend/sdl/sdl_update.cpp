@@ -766,9 +766,27 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
 
 // At the start of a portable copy: what an update left (a running program's old file, an unpacking stopped short).
 void clear_update_leftovers() {
+  std::error_code ec;
+  // The downloaded update (2026-11-28, no clutter): MW3-Rebuild-update in the temp folder is ours alone; a file in it
+  // an hour old is done with (a Setup run from it, a failed install's download), one still in use stays till next time.
+  const fs::path dl = fs::temp_directory_path(ec) / "MW3-Rebuild-update";
+  const auto hour_ago = fs::file_time_type::clock::now() - std::chrono::hours(1);
+  for (const auto& e : fs::directory_iterator(dl, ec))
+    if (e.is_regular_file(ec) && e.last_write_time(ec) < hour_ago && fs::remove(e.path(), ec))
+      std::printf("mw3: launcher: update: the old download %s removed\n", e.path().filename().string().c_str());
+  if (fs::is_directory(dl, ec) && fs::is_empty(dl, ec)) fs::remove(dl, ec);
+#if !defined(_WIN32)
+  // An app's or AppImage's swap that could not remove its old copy (swap_in's .old, .new): only ours, as swap_in tells.
+  if (const std::string target = running_package(); !target.empty())
+    for (const char* end : {".old", ".new"}) {
+      const fs::path left = target + end;
+      const bool ours = fs::is_regular_file(fs::symlink_status(left, ec)) ? fs::path(target).extension() == ".AppImage"
+                                                                           : fs::is_regular_file(left / "Contents" / "MacOS" / "mw3launcher", ec);
+      if (ours && fs::remove_all(left, ec) > 0) std::printf("mw3: launcher: update: the old copy %s removed\n", left.string().c_str());
+    }
+#endif
   if (!portable_copy()) return;
   const fs::path base = fs::u8path(portable_dir());
-  std::error_code ec;
   // Only the files the last update listed (never a walk of the folder: the games' folders may be beside it), each a
   // path inside the copy whose name is an aside's.
   size_t removed = 0;

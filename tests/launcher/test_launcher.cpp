@@ -4155,6 +4155,10 @@ TEST(sdl_program_launcher_moves_its_copies_into_the_game_folder) {
       put(old / "music" / "track03.ogg", "the player's rip"), put(old / "notes.txt", "the game wrote this");
     }
     if (n == "stranger") put(L / "someone.txt", "not ours");
+    if (n == "default") {  // the launcher's own downloaded updates: one done with (two hours old) and one just fetched
+      put(dir / "tmp" / "MW3-Rebuild-update" / "old.dmg", "x"), put(dir / "tmp" / "MW3-Rebuild-update" / "fresh.dmg", "x");
+      fs::last_write_time(dir / "tmp" / "MW3-Rebuild-update" / "old.dmg", fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+    }
     if (n == "differs") put(L / "rebuild-game-folder.txt", "game=btech\n"), put(L / "music" / "track03.ogg", "another rip");
     if (n == "stopped" || n == "not_ready") {
       put(L / "rebuild-game-folder.txt", "game=btech\n");
@@ -4216,6 +4220,7 @@ TEST(sdl_program_launcher_moves_its_copies_into_the_game_folder) {
       EXPECT(read(L / "install" / "zbd" / "data.bin") == std::string(4000, 'z') && read(L / "install" / "mw3-install.txt") == "ours\n");
       EXPECT(read(L / "music" / "track03.ogg") == "the player's rip" && read(L / "notes.txt") == "the game wrote this");
       EXPECT(!fs::exists(old, ec) && none_of_ours(L) && has(log, "carried over and checked first: "));
+      EXPECT(!fs::exists(dir / "tmp" / "MW3-Rebuild-update" / "old.dmg", ec) && fs::exists(dir / "tmp" / "MW3-Rebuild-update" / "fresh.dmg", ec));
     } else if (n == "picked") {
       EXPECT(tag_in(P) && fs::is_regular_file(P / "btech", ec) && read(P / "btech") == new_sh && read(P / "install" / "data.bin") == "files");
       EXPECT(none_of_ours(P) && !fs::exists(L, ec) && has(log, "removed (the new one in "));
@@ -4282,6 +4287,47 @@ TEST(sdl_games_uninstall_keeps_the_players_files) {
   EXPECT(fs::exists(games / "mw3" / "music" / "track03.ogg", ec) && !fs::exists(games / "mw3" / "mw3", ec) && !fs::exists(games / "mw3" / "rebuild-game.txt", ec));
   copy_in(kept / "mw3");
   EXPECT(sdlfe::games::uninstall(kept.string(), Game::kMw3, &error) && !fs::exists(kept / "mw3", ec));
+  // Each of the three alone (the original game files the player gave, a rip, the converted movies): kept, in both layouts.
+  for (const char* d : {"install", "music", "video"}) {
+    const fs::path one = base / (std::string("one_") + d), inL = base / (std::string("L_") + d) / "MechWarrior 3";
+    copy_in(one / "mw3"), put(one / "mw3" / d / "f.bin", d);
+    EXPECT(sdlfe::games::uninstall(one.string(), Game::kMw3, &error) && fs::exists(one / "mw3" / d / "f.bin", ec) && !fs::exists(one / "mw3" / "mw3", ec));
+    put(inL / "rebuild-game-folder.txt", "game=mw3\n"), copy_in(inL);
+    EXPECT(rekit::write_manifest(inL.string(), {{"rebuild-game.txt", ""}, {"rebuild-game-folder.txt", ""}}, nullptr, &why));
+    put(inL / d / "f.bin", d);
+    EXPECT(sdlfe::games::uninstall(inL.string(), Game::kMw3, &error) && fs::exists(inL / d / "f.bin", ec) && !fs::exists(inL / "mw3", ec));
+  }
+  if (!check::failures) fs::remove_all(base, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+// An older launcher's games folder (rebuild-games.txt) left with nothing once its copy moved into L goes too
+// (2026-11-28, no clutter); one still holding anything else stays, and so does the older copy's data's new home.
+TEST(sdl_games_move_leaves_no_bare_games_folder) {
+  namespace fs = std::filesystem;
+  using upgrades::update::Game;
+  std::error_code ec;
+  const fs::path base = fs::path(MW3_TEST_TMP) / "move_bare";
+  fs::remove_all(base, ec);
+  auto put = [](const fs::path& f, const std::string& text) {
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    std::ofstream(f, std::ios::binary) << text;
+  };
+  for (const bool other : {false, true}) {
+    const fs::path dir = base / (other ? "other" : "bare"), games = dir / "games", old = games / "mw3", L = dir / "family" / "MechWarrior 3";
+    put(games / "rebuild-games.txt", "# x\n");
+    if (other) put(games / "someone.txt", "not ours");
+    put(old / "rebuild-game.txt", "game=mw3\ntag=v1.8.2\nfrom=github\n"), put(old / "mw3", "old"), put(old / "install" / "Mech3.exe", "x");
+    put(L / "rebuild-game-folder.txt", "game=mw3\n"), put(L / "rebuild-game.txt", "game=mw3\ntag=v1.8.3\nfrom=github\n");
+    put(L / "mw3", "#!/bin/sh\necho '{\"kit\": 1, \"game\": \"mech3\", \"version\": \"1.8.3\", \"files\": {\"state\": \"ready\", \"where\": \"/x\"}, \"first_run\": {\"pending\": []}, \"needs\": []}'\n");
+    fs::permissions(L / "mw3", fs::perms::owner_all, ec);
+    const sdlfe::games::Moved m = sdlfe::games::finish_move(L.string(), Game::kMw3, old.string());
+    std::printf("bare, %s: %s\n", other ? "other" : "bare", m.words.c_str());
+    EXPECT(m.removed && !fs::exists(old, ec) && fs::exists(L / "install" / "Mech3.exe", ec));
+    EXPECT(other ? fs::exists(games / "someone.txt", ec) && fs::exists(games / "rebuild-games.txt", ec) : !fs::exists(games, ec));
+  }
   if (!check::failures) fs::remove_all(base, ec);
 }
 #endif

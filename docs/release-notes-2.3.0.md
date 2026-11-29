@@ -22,6 +22,18 @@ rest.
 - **INSTALL TO for Revenge Rebuild** names its folder right. It read past
   the end of a table of six game names.
 
+- **Each game now lives in a folder of its own, named after it**, in the
+  BattleTech folder or wherever INSTALL TO put it. A game the launcher
+  installed before moves there at its next update. Your game files, music,
+  movies and anything the game kept beside its program are copied across
+  and checked first; only then is the old copy removed, so nothing is left
+  behind and nothing of yours is lost. If the new folder holds something
+  else, the update stays where the game was and the log says why.
+- **UNINSTALL removes only the program.** Your game files, music rips and
+  movies stay in the game's folder.
+- **Old downloads are cleared.** The launcher's own downloaded updates no
+  longer stay in the temporary folder.
+
 ## Upgrading
 
 Press UPDATE AVAILABLE in your launcher, or install over it. Your games,
