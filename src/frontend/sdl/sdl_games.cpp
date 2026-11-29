@@ -1169,6 +1169,76 @@ std::string originals_dir() {
   return (fs::temp_directory_path(ec) / "MW3-Rebuild-originals").string();
 }
 
+rekit::SlowRule slow_rule() {
+  namespace st = settings;
+  // MW3_SWITCH_DIVIDE (checks, with MW3_DOWNLOAD_LOCAL_HTTP only): the times divided by it, so a check waits seconds,
+  // as the kit's REKIT_SWITCH_DIVIDE.
+  int64_t divide = 1;
+  if (const char* v = SDL_getenv("MW3_SWITCH_DIVIDE"); v && *v && SDL_getenv("MW3_DOWNLOAD_LOCAL_HTTP")) divide = std::max<int64_t>(1, std::atoll(v));
+  rekit::SlowRule r;
+  r.after_ms = int64_t{st::whole(st::kSwitchAfterSeconds)} * 1000 / divide;
+  r.window_ms = int64_t{st::whole(st::kSwitchWindowSeconds)} * 1000 / divide;
+  r.min_bytes_per_second = st::whole(st::kSwitchBytesPerSecond);
+  r.max_ms = int64_t{st::whole(st::kSwitchMaxSeconds)} * 1000 / divide;
+  return r;
+}
+
+namespace {
+std::string host_of(const std::string& url) {
+  const size_t at = url.find("://");
+  const size_t from = at == std::string::npos ? 0 : at + 3, to = url.find('/', from);
+  return url.substr(from, to == std::string::npos ? std::string::npos : to - from);
+}
+}  // namespace
+
+std::string fetch_sources(const std::vector<u::CatalogGame::Original>& sources, const std::string& dir, const rekit::SlowRule& rule,
+                          const std::function<bool(double, uint64_t, const char*)>& step, std::string* got, bool* cancelled,
+                          std::string* left) {
+  std::error_code ec;
+  std::string why;  // each source's reason, in order
+  got->clear(), *cancelled = false;
+  for (size_t n = 0; n < sources.size(); ++n) {
+    const u::CatalogGame::Original& s = sources[n];
+    const fs::path file = fs::path(dir) / s.name;
+    std::string error;
+    bool stopped = false, switched = false;
+    rekit::SlowWatch watch(rule, s.size, n + 1 == sources.size());
+    const Uint64 started = SDL_GetTicks();
+    const bool fetched = curl_download(s.url, file.string(), s.size,
+                                       [&](double x, uint64_t bytes, bool) {
+                                         if (!step(x, bytes, "Getting the original game files")) return false;
+                                         if (watch.sample(static_cast<int64_t>(SDL_GetTicks() - started), bytes)) return switched = true, false;
+                                         return true;
+                                       },
+                                       &error, &stopped, allow_file());
+    step(0, 0, nullptr);  // this source ended (its meter's speed and bytes start again)
+    if (switched) {  // left for the next one: not the player's cancel
+      const u::CatalogGame::Original& next = sources[n + 1];
+      const std::string said = s.name + " from " + host_of(s.url) + ": " + watch.why() + ": trying " + next.name + " from " + host_of(next.url);
+      std::printf("mw3: launcher: original: %s\n", said.c_str());
+      *left += (left->empty() ? "" : "; ") + said;
+      fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
+      continue;
+    }
+    if (stopped) {
+      fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
+      return *cancelled = true, "canceled";
+    }
+    std::string bad;
+    if (!fetched) bad = error.empty() ? "it could not be downloaded" : error;
+    else if (fs::file_size(file, ec) != s.size) bad = "it is " + std::to_string(fs::file_size(file, ec)) + " bytes, not " + std::to_string(s.size);
+    else if (!step(1, 0, "Checking the original game files")) {
+      fs::remove(file, ec);
+      return *cancelled = true, "canceled";
+    } else if (rekit::sha256_path_hex(file) != s.sha256) bad = "it does not match its SHA-256";
+    if (bad.empty()) return *got = file.string(), std::string();
+    std::printf("mw3: launcher: original: %s: %s\n", s.url.c_str(), bad.c_str());
+    why += (why.empty() ? "" : "; ") + bad;
+    fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
+  }
+  return why.empty() ? std::string("no source listed") : why;
+}
+
 Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Original>& sources, const std::vector<std::string>& more,
                   const std::string& folder, const Progress& progress, const Meter* meter, int search_seconds, bool ask_shared) {
   Done d;
@@ -1231,38 +1301,21 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
   fs::create_directories(dir, ec);
   if (!write_text(dir / kOriginalMark, "the launcher's downloads of original game files, removed after each\n"))
     return d.words = "could not write in " + dir.string(), d;
-  std::string why;  // each source's reason, in order
-  fs::path got;
-  for (const u::CatalogGame::Original& s : sources) {
-    const fs::path file = dir / s.name;
-    std::string error;
-    bool cancelled = false;
-    const bool fetched = curl_download(s.url, file.string(), s.size,
-                                       [&](double x, uint64_t got, bool) {
-                                         if (meter && meter->bytes) meter->bytes(got);
-                                         return !progress || progress(x * kOriginalSetupFrom, "Getting the original game files");
-                                       },
-                                       &error, &cancelled, allow_file());
-    if (meter && meter->ended) meter->ended();
-    if (cancelled) {
-      fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
-      return d.cancelled = true, d.words = "canceled", d;
-    }
-    std::string bad;
-    if (!fetched) bad = error.empty() ? "it could not be downloaded" : error;
-    else if (fs::file_size(file, ec) != s.size) bad = "it is " + std::to_string(fs::file_size(file, ec)) + " bytes, not " + std::to_string(s.size);
-    else if (progress && !progress(kOriginalSetupFrom, "Checking the original game files")) {
-      fs::remove(file, ec);
-      return d.cancelled = true, d.words = "canceled", d;
-    } else if (rekit::sha256_path_hex(file) != s.sha256) bad = "it does not match its SHA-256";
-    if (bad.empty()) {
-      got = file;
-      break;
-    }
-    std::printf("mw3: launcher: original: %s: %s\n", s.url.c_str(), bad.c_str());
-    why += (why.empty() ? "" : "; ") + bad;
-    fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
-  }
+  std::string got_name, left_on_way;
+  bool cancelled = false;
+  const std::string why = fetch_sources(sources, dir.string(), slow_rule(),
+                                        [&](double x, uint64_t bytes, const char* words) {
+                                          if (!words) {  // a source ended
+                                            if (meter && meter->ended) meter->ended();
+                                            return true;
+                                          }
+                                          if (meter && meter->bytes && bytes) meter->bytes(bytes);
+                                          return !progress || progress(x * kOriginalSetupFrom, words);
+                                        },
+                                        &got_name, &cancelled, &left_on_way);
+  if (cancelled) return d.cancelled = true, d.words = "canceled", d;
+  if (!left_on_way.empty()) std::printf("mw3: launcher: original: left on the way: %s\n", left_on_way.c_str());
+  const fs::path got = got_name;
   const auto tidy = [&]() {  // ours alone: the file, then the folder once only the mark is left
     if (!got.empty()) fs::remove(got, ec);
     std::size_t left = 0;

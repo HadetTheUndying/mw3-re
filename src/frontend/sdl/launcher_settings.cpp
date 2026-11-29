@@ -29,6 +29,15 @@ const std::vector<Key> kKeys = {
     {kConnectSeconds, "download_connect_seconds", 20, 5, 120, true, false, "seconds", "a download gives up when it cannot connect in this long"},
     {kSlowBytesPerSecond, "download_slow_bytes_per_second", 1024, 1, 65536, true, false, "bytes a second", "a download slower than this..."},
     {kSlowSeconds, "download_slow_seconds", 60, 15, 600, true, false, "seconds", "...for this long is given up"},
+    // A game's original files from the next source the catalog lists (2.3.1): re-setup-kit's own names, defaults and
+    // ranges (rekit/settings.h, rekit/slow_watch.h), so a game's own download and the launcher's leave a source alike.
+    {kSwitchAfterSeconds, "download_switch_after_seconds", 60, 15, 1800, true, false, "seconds",
+     "a game's original files: a source is left for the next one listed only after this long..."},
+    {kSwitchWindowSeconds, "download_switch_window_seconds", 30, 10, 300, true, false, "seconds", "...its speed the average over this long..."},
+    {kSwitchBytesPerSecond, "download_switch_bytes_per_second", 262144, 0, 10485760, true, false, "bytes a second",
+     "...when slower than this (0: never)..."},
+    {kSwitchMaxSeconds, "download_switch_max_seconds", 1200, 0, 7200, true, false, "seconds",
+     "...or when at that speed it would end after this long (0: never). The last source is never left"},
     {kFirstFrameSeconds, "game_first_frame_seconds", 20, 5, 300, false, false, "seconds", "after PLAY, how long before the status line says the game is slow to start"},
     {kStatusSecondsStart, "game_status_seconds", 10, 3, 120, true, false, "seconds", "time allowed for a game's status at the start"},
     {kStatusSecondsPress, "game_status_press_seconds", 30, 5, 300, true, false, "seconds", "the same, asked again when PLAY finds it unknown"},
@@ -63,7 +72,7 @@ void defaults() {
 
 std::string num(double v) {
   char b[32];
-  std::snprintf(b, sizeof b, "%g", v);
+  std::snprintf(b, sizeof b, "%.10g", v);  // whole numbers in full (10485760, not 1.04858e+07)
   return b;
 }
 }  // namespace

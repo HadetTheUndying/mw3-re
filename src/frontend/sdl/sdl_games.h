@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rekit/program_record.h"
+#include "rekit/slow_watch.h"
 #include "rekit/status.h"
 #include "upgrades/update/games.h"
 
@@ -163,6 +164,16 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
 // FILE does: the game's own import puts its files where it expects them. The file is removed afterwards, whatever
 // happened. Not ok: `words` says why (the launcher's fallback is the usual GAME FILES).
 constexpr const char* kOriginalMark = "rebuild-original-download.txt";
+// The settings' download_switch_* values as re-setup-kit's rule (2.3.1, rekit/slow_watch.h): the same names and
+// defaults as a game's own download of its files, so both leave a source alike.
+rekit::SlowRule slow_rule();
+// Each of `sources` in turn into `dir`/its name, checked (its size, its SHA-256); the first whole and matching one in
+// *got. One too slow, or too long at its speed, while a later one is listed (`rule`) is left: its part removed, the
+// next started from its first byte, the reason added to *left for the log. The last is never left (only curl's stall
+// gives it up). `step(fraction, bytes, words)` false: canceled (words null: a source ended, its answer ignored). "" with *got set, else each source's reason ("; ").
+std::string fetch_sources(const std::vector<u::CatalogGame::Original>& sources, const std::string& dir, const rekit::SlowRule& rule,
+                          const std::function<bool(double, uint64_t, const char*)>& step, std::string* got, bool* cancelled,
+                          std::string* left);
 std::string originals_dir();
 // `ask_shared`: the game's status says setup >= kServedShared. A game asked a --setup verb it does not serve starts as
 // if run on its own (every release before re-setup-kit's --shared did), so the launcher sends only what it advertises.

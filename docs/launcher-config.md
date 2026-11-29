@@ -195,7 +195,10 @@ The keys, by the sections above: A `catalog_every_hours`, `catalog_at_start`,
 `releases_seconds`, `releases_count`, `update_check_seconds`,
 `update_check_count`, `sums_seconds`, `sums_signature_seconds`,
 `download_connect_seconds`, `download_slow_bytes_per_second`,
-`download_slow_seconds`; B `game_first_frame_seconds`, `game_status_seconds`,
+`download_slow_seconds`, `download_switch_after_seconds`,
+`download_switch_window_seconds`, `download_switch_bytes_per_second`,
+`download_switch_max_seconds` (a game's original files: a slow source left
+for the next one listed, re-setup-kit's names and defaults; 2.3.1); B `game_first_frame_seconds`, `game_status_seconds`,
 `game_status_press_seconds`, `game_setup_describe_seconds`,
 `game_setup_search_seconds`, `mac_disk_image_seconds` (an update's and a
 game's), `linux_appimage_seconds`, `windows_uninstaller_seconds` (the wait for

@@ -2225,6 +2225,20 @@ follows (decided 2026-11-26). Only the progress and the usual CANCEL show.
   that holds anything is never written to, and the fetch stops there. Each
   file's size and then its SHA-256 are checked. A bad one is logged
   (`original: <url>: <why>`), deleted and the next source tried.
+- **A slow source left for the next** (2.3.1, 2026-11-29). While a later
+  source is listed, one that is too slow or would take too long is left
+  (`sdlfe::games::fetch_sources`, re-setup-kit's `rekit/slow_watch.h`, the
+  rule a game's own download uses). After `download_switch_after_seconds`
+  (60), its speed over the last `download_switch_window_seconds` (30) under
+  `download_switch_bytes_per_second` (256 KB/s), or at that speed past
+  `download_switch_max_seconds` (1200) from its first request: its part is
+  removed and the next starts from its first byte, logged as `original:
+  <name> from <host>: <why>: trying <next> from <host>`. The last source is
+  never left; only curl's stall rule gives it up. The four keys are the
+  kit's own names, defaults and ranges, in `launcher-settings.json`. Test:
+  `launcher_original_leaves_a_slow_source_for_the_next` (a stand-in server:
+  by speed, by time, and a slow last source kept; breaks caught: the watch
+  never fed, a switch taken as the player's cancel).
 - **The hand-over.** The good file goes to the game's own served setup
   exactly as PICK A FILE sends a pick: `--setup --look <file>`, then
   `--install <file>` with the game's folder. The game imports it by its own

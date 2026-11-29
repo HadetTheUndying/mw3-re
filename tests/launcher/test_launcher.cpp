@@ -17,6 +17,7 @@
 #include <csignal>
 #include <thread>
 #include <mutex>
+#include <atomic>
 #if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -3979,6 +3980,125 @@ TEST(launcher_download_resumes_after_a_dropped_connection) {
 #endif
 
 #if !defined(_WIN32)
+// A game's original files from the next source when this one is too slow or would take too long (2.3.1, re-setup-kit's
+// rekit/slow_watch.h, the launcher's download_switch_* settings): a stand-in server on this computer sends /slow at
+// about 20 KB/s and /fast at once. Slow first then fast: left after the grace, its part removed, the fast one taken;
+// the same by the time rule alone; a slow source that is the last one is never left (it ends whole).
+TEST(launcher_original_leaves_a_slow_source_for_the_next) {
+  namespace fs = std::filesystem;
+  namespace g = sdlfe::games;
+  namespace u = upgrades::update;
+#if defined(MSG_NOSIGNAL)
+  constexpr int kNoSig = MSG_NOSIGNAL;
+#else
+  constexpr int kNoSig = 0;  // the Mac: SO_NOSIGPIPE on each socket
+#endif
+  std::string body(1000 * 1000, '\0');
+  for (size_t i = 0; i < body.size(); ++i) body[i] = static_cast<char>((i * 31 + i / 11) & 0xff);
+  const std::string small = body.substr(0, 40 * 1000);  // the last-source case: about 2 s at 20 KB/s
+  const int srv = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in a{};
+  a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK), a.sin_port = 0;
+  EXPECT(srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(srv, 8) == 0);
+  socklen_t al = sizeof a;
+  getsockname(srv, reinterpret_cast<sockaddr*>(&a), &al);
+  const std::string base = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port));
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> conns;
+  std::mutex mu;
+  std::vector<std::string> asked;
+  std::thread server([&] {
+    while (!stop) {
+      const int c = accept(srv, nullptr, nullptr);
+      if (c < 0) return;
+#if defined(SO_NOSIGPIPE)
+      const int one = 1;
+      setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+      conns.emplace_back([&, c] {
+        std::string req;
+        char buf[2048];
+        while (req.find("\r\n\r\n") == std::string::npos) {
+          const ssize_t got = recv(c, buf, sizeof buf, 0);
+          if (got <= 0) break;
+          req.append(buf, static_cast<size_t>(got));
+        }
+        const std::string path = req.substr(4, req.find(' ', 4) - 4);
+        {
+          std::lock_guard<std::mutex> l(mu);
+          asked.push_back(path);
+        }
+        const std::string& data = path.find("small") != std::string::npos ? small : body;
+        const std::string head = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(data.size()) + "\r\nConnection: close\r\n\r\n";
+        bool ok = send(c, head.data(), head.size(), kNoSig) == static_cast<ssize_t>(head.size());
+        const bool slow = path.find("slow") != std::string::npos;
+        for (size_t at = 0; ok && at < data.size() && !stop;) {
+          const size_t n = slow ? std::min<size_t>(2000, data.size() - at) : data.size() - at;
+          const ssize_t sent = send(c, data.data() + at, n, kNoSig);
+          if (sent <= 0) break;
+          at += static_cast<size_t>(sent);
+          if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        close(c);
+      });
+    }
+  });
+  const std::string sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(body.data()), body.size());
+  const std::string small_sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(small.data()), small.size());
+  auto src = [&](const std::string& path, const std::string& name, const std::string& s, size_t size) {
+    u::CatalogGame::Original o;
+    o.url = base + path, o.name = name, o.sha256 = s, o.size = size;
+    return o;
+  };
+  setenv("MW3_DOWNLOAD_LOCAL_HTTP", "1", 1), SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_DOWNLOAD_LOCAL_HTTP", "1", true);
+  struct Case {
+    const char* name;
+    rekit::SlowRule rule;
+    std::vector<u::CatalogGame::Original> sources;
+    std::string want;  // the file taken
+    const char* why;   // in the reason it was left ("" none left)
+  };
+  rekit::SlowRule speed{1500, 1000, 200 * 1024, 0}, time{1500, 1000, 0, 4000};
+  const std::vector<Case> cases = {
+      {"speed", speed, {src("/slow.zip", "a.zip", sum, body.size()), src("/fast.zip", "b.zip", sum, body.size())}, "b.zip", "too slow ("},
+      {"time", time, {src("/slow.zip", "a.zip", sum, body.size()), src("/fast.zip", "b.zip", sum, body.size())}, "b.zip", "min more ("},
+      {"last", speed, {src("/slow-small.zip", "c.zip", small_sum, small.size())}, "c.zip", ""},
+  };
+  for (const Case& c : cases) {
+    const std::string dir = std::string(MW3_TEST_TMP) + "/leave_" + c.name;
+    std::error_code ec;
+    fs::remove_all(dir, ec), fs::create_directories(dir, ec);
+    std::string got, left;
+    bool cancelled = false;
+    int ended = 0;
+    bool part_gone = true;  // the left source's part removed before the next one started
+    const std::string why = g::fetch_sources(c.sources, dir, c.rule,
+                                             [&](double, uint64_t, const char* words) {
+                                               if (!words) ++ended;
+                                               else if (ended == 1 && c.sources.size() > 1) part_gone = part_gone && !fs::exists(dir + "/a.zip.part");
+                                               return true;
+                                             },
+                                             &got, &cancelled, &left);
+    std::printf("  %s: took %s; left: %s%s%s\n", c.name, fs::path(got).filename().string().c_str(), left.empty() ? "none" : left.c_str(),
+                why.empty() ? "" : "; failed: ", why.c_str());
+    EXPECT(why.empty() && !cancelled && fs::path(got).filename() == c.want);
+    EXPECT(*c.why ? left.find(c.why) != std::string::npos && left.find("a.zip from 127.0.0.1:") == 0 &&
+                        left.find("trying b.zip from 127.0.0.1:") != std::string::npos
+                  : left.empty());
+    EXPECT(ended == static_cast<int>(c.sources.size()) && part_gone && !fs::exists(dir + "/a.zip") && !fs::exists(dir + "/a.zip.part"));
+  }
+  unsetenv("MW3_DOWNLOAD_LOCAL_HTTP"), SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_DOWNLOAD_LOCAL_HTTP");
+  stop = true;
+  shutdown(srv, SHUT_RDWR), close(srv);
+  server.join();
+  for (std::thread& th : conns) th.join();
+  // The settings' rule: the kit's defaults, in milliseconds.
+  const rekit::SlowRule r = g::slow_rule();
+  EXPECT(r.after_ms == 60000 && r.window_ms == 30000 && r.min_bytes_per_second == 262144 && r.max_ms == 1200000);
+}
+#endif
+
+#if !defined(_WIN32)
 // Update counts (2.1.0, docs/launcher.md, Update counts), against a stand-in server: a game's UPDATE, installed and
 // checked, sends one GET to the catalog's "counts" (MW3_COUNTS_TO here) with the game, both versions, the launcher's
 // and where the package came from (github; mirror when GitHub's copy fails); a first install, send_update_counts
@@ -4746,6 +4866,9 @@ TEST(launcher_settings_shipped_file_is_the_table) {
   EXPECT(st::get(st::kCatalogEveryHours) == 4 && st::get(st::kReleasesCount) == 20 && st::get(st::kUpdateCount) == 40 &&
          st::get(st::kSlowBytesPerSecond) == 1024 && st::get(st::kWindowWidth) == 1280 && st::get(st::kWindowHeight) == 720 &&
          st::get(st::kSetupShare) == 0.15 && st::get(st::kHoverGain) == 0.7 && sdlfe::job::Job::stall() == 10);
+  // The slow-source switch: re-setup-kit's names and defaults (rekit/settings.h), so a game's download and ours agree.
+  EXPECT(st::get(st::kSwitchAfterSeconds) == 60 && st::get(st::kSwitchWindowSeconds) == 30 && st::get(st::kSwitchBytesPerSecond) == 262144 &&
+         st::get(st::kSwitchMaxSeconds) == 1200);
 }
 
 TEST(launcher_settings_clamp_and_fall_back) {
