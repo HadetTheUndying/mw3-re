@@ -260,10 +260,17 @@ try {
           Run-Setup $SetupNew 'CURRENTUSER' '' | Out-Null
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
           Expect '3 mode switch up' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-SetupLog', $r.Log, '-LogText', 'also installed in the other mode') }
-      4 { Log 'case 4: all users, then just me (the all-users copy removed through one UAC prompt; none here, the shell is elevated)'
+      4 { Log 'case 4: all users, then just me (the all-users copy kept, logged, no permission asked)'
           Run-Setup $SetupNew 'ALLUSERS' '' | Out-Null
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
-          Expect '4 mode switch down' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-SetupLog', $r.Log, '-LogText', 'asking Windows for rights') }
+          Expect '4 mode switch down' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OtherKept', '-SetupLog', $r.Log, '-LogText', ': kept, an install only for me leaves it')
+          $t = Get-Content -Raw -LiteralPath $r.Log
+          $c4 = [ordered]@{}
+          $c4['the all-users copy''s files still there'] = (Test-Path -LiteralPath (Join-Path $NewAll 'mw3launcher.exe'))
+          $asked = { param($s) $s.Contains('asking Windows for rights') -or $s.Contains('running the BattleTech launcher (HKLM') }
+          $c4['no permission asked, its uninstaller not run'] = -not (& $asked $t)
+          $c4['break: the line a run that asked logs is caught'] = (& $asked 'asking Windows for rights to run the BattleTech launcher (HKLM64)''s uninstaller (all users)')
+          Expect-All '4 nothing removed, nothing asked' $c4 $t }
       5 { Log 'case 5: the launcher before 2.3.0, all users, its default folder: moved'
           Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')

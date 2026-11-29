@@ -418,7 +418,9 @@ begin
   RepointPins(Old, Exe);
 end;
 
-{ This launcher installed in the other mode (all users / only for me): taken over, one launcher left. }
+{ This launcher installed in the other mode: an all-users install takes over this user's own copy, one launcher
+  left. An only-for-me install leaves an all-users copy where it is (2026-11-29: it is every user's, so one user's
+  install doesn't remove it), logged, with no permission asked. }
 procedure TakeOverOtherMode();
 var
   Root: Integer;
@@ -430,6 +432,10 @@ begin
     Root := HKLM32;
   end;
   Dir := RemoveBackslash(Dir);
+  if not IsAdminInstallMode then begin
+    Say('this launcher is also installed for all users (' + HiveName(Root) + '): ' + Dir + ': kept, an install only for me leaves it');
+    exit;
+  end;
   if not RegQueryStringValue(Root, OwnKey, 'UninstallString', Uninstaller) then Uninstaller := '';
   Uninstaller := RemoveQuotes(Uninstaller);
   Say('this launcher is also installed in the other mode (' + HiveName(Root) + '): ' + Dir);

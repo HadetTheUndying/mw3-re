@@ -1905,9 +1905,10 @@ own shape (`tools/windows/installer.iss`, [Code]):
 | mw3.exe and no mw3pm.exe | MechWarrior 3 alone 1.8.x (it carried the launcher and started it) | leaves it to that game's Setup: installs fresh into BattleTech, removes only `<alone>\mw3launcher.exe`, points "MechWarrior 3.lnk" (Start menu and desktop of that install's hive, taskbar pins; only shortcuts going exactly to its mw3launcher.exe) at its mw3.exe, keeps its shortcuts and registration. The folder page refuses that folder. |
 | anything else | not ours to judge | left alone, logged |
 
-The same takeover covers the launcher's own new registration in the other install mode (all users / only for
-me), so a mode switch leaves one launcher. A just-me Setup cannot change an all-users install (HKLM): it
-logs that and says on its last page that the other copy is still there and how to remove it. Every step goes to
+The launcher's own registration in the other install mode: an all-users Setup takes over this user's own copy,
+so that switch leaves one launcher. A just-me Setup leaves an all-users copy (HKLM) where it is, since it is every
+user's (2026-11-29): it logs that, runs nothing of it and asks no permission. A launcher before 2.3.0 installed for
+all users (the old AppId, above) is still taken over from a just-me Setup, through one administrator prompt. Every step goes to
 Setup's log (`SetupLogging`, `%TEMP%\Setup Log <date>.txt`, or `/LOG=<file>`). A failure while installing rolls back
 before any of this runs, so a working launcher stays in the old place, and the log says why.
 
