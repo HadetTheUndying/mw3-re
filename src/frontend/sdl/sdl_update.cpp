@@ -764,17 +764,33 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
   return in;
 }
 
+// A download folder of ours in the temp folder (2026-11-28, no clutter): a file in it an hour old is done with (a Setup
+// run from it, a download a crash or a failed install left), one still being written stays; then the folder, when
+// nothing but its mark (if it has one) is left. Its subfolders are never walked.
+static void clear_old_downloads(const fs::path& dl, const char* mark) {
+  std::error_code ec;
+  if (mark && fs::is_directory(dl, ec) && !fs::is_regular_file(dl / mark, ec)) return;  // not the launcher's
+  const auto hour_ago = fs::file_time_type::clock::now() - std::chrono::hours(1);
+  size_t left = 0;
+  for (const auto& e : fs::directory_iterator(dl, ec)) {
+    if (mark && e.path().filename() == mark) continue;
+    if (e.is_regular_file(ec) && e.last_write_time(ec) < hour_ago && fs::remove(e.path(), ec))
+      std::printf("mw3: launcher: the old download %s removed\n", e.path().string().c_str());
+    else ++left;
+  }
+  if (left == 0 && fs::is_directory(dl, ec)) {
+    if (mark) fs::remove(dl / mark, ec);
+    fs::remove(dl, ec);  // only when empty
+  }
+}
+
 // At the start of a portable copy: what an update left (a running program's old file, an unpacking stopped short).
 void clear_update_leftovers() {
   std::error_code ec;
-  // The downloaded update (2026-11-28, no clutter): MW3-Rebuild-update in the temp folder is ours alone; a file in it
-  // an hour old is done with (a Setup run from it, a failed install's download), one still in use stays till next time.
-  const fs::path dl = fs::temp_directory_path(ec) / "MW3-Rebuild-update";
-  const auto hour_ago = fs::file_time_type::clock::now() - std::chrono::hours(1);
-  for (const auto& e : fs::directory_iterator(dl, ec))
-    if (e.is_regular_file(ec) && e.last_write_time(ec) < hour_ago && fs::remove(e.path(), ec))
-      std::printf("mw3: launcher: update: the old download %s removed\n", e.path().filename().string().c_str());
-  if (fs::is_directory(dl, ec) && fs::is_empty(dl, ec)) fs::remove(dl, ec);
+  const fs::path tmp = fs::temp_directory_path(ec);
+  clear_old_downloads(tmp / "MW3-Rebuild-update", nullptr);  // the launcher's own update
+  clear_old_downloads(tmp / "MW3-Rebuild-games", nullptr);   // games' packages (games::install)
+  clear_old_downloads(fs::u8path(games::originals_dir()), games::kOriginalMark);  // original game files (games::get_original)
 #if !defined(_WIN32)
   // An app's or AppImage's swap that could not remove its old copy (swap_in's .old, .new): only ours, as swap_in tells.
   if (const std::string target = running_package(); !target.empty())

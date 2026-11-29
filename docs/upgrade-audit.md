@@ -55,7 +55,13 @@ The same carry covers in-place updates in either layout. Tests:
     stale disk-image mounts at the start (`clear_old_mounts`);
   - **fixed:** the launcher's own downloaded update (`MW3-Rebuild-update`)
     stayed in the temp folder. It is now removed at the start once it is an
-    hour old (covered by the moves test, with a break).
+    hour old (covered by the moves test, with a break);
+  - **fixed:** an install left the empty `MW3-Rebuild-games` folder behind
+    (seen in the Mac run of point 5). It goes with its download now, and at
+    the start an hour-old file a crash left in it, or in a marked
+    `MW3-Rebuild-originals`, goes with its folder. An unmarked
+    `MW3-Rebuild-originals` is not the launcher's and is kept (the moves
+    test, two breaks).
 
 ## 3. The launcher's self-update leaves no old copy
 
@@ -90,9 +96,19 @@ The same carry covers in-place updates in either layout. Tests:
 
 ## 5. An upgrade test from launcher 2.2.0 with installed games and a save
 
-**In process: done. On the PC: planned.** The moves test plants 2.2.0's
-layout (`games/btech` with game files, a music rip and a file the game
-wrote), and UPDATE moves it into L with everything checked. Saves live in
-the user folder, which an update never touches. The Setup-level upgrade
-from the released 2.2.0 Setup with a planted pilot is a case in the PC
-`game_setup_cases` run.
+**Done in process and end to end on the Mac; on the PC: planned.**
+
+- The moves test plants 2.2.0's layout (`games/btech` with game files, a
+  music rip and a file the game wrote), and UPDATE moves it into L with
+  everything checked.
+- End to end (2026-11-28, scratch HOME, write dir, games folder and temp):
+  the released 2.2.0 Mac app (its SHA256SUMS checked) installed MechWarrior 3
+  1.8.1 into `games/mw3`; a music rip, a file the game wrote and a pilot in
+  the write dir were planted; 2.3.0 then updated it to the released 1.8.2,
+  into `games/MechWarrior 3`, carrying `music/` and the file over checked,
+  and removed `games/mw3` once 1.8.2 answered ready. The pilot was not
+  touched. One leftover was found and fixed (point 2: the empty download
+  folder).
+- Saves live in the user folder, which an update never touches. The
+  Setup-level upgrade from the released 2.2.0 Setup with a planted pilot is
+  a case in the PC `game_setup_cases` run.

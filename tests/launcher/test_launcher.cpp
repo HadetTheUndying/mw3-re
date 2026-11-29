@@ -4158,6 +4158,15 @@ TEST(sdl_program_launcher_moves_its_copies_into_the_game_folder) {
     if (n == "default") {  // the launcher's own downloaded updates: one done with (two hours old) and one just fetched
       put(dir / "tmp" / "MW3-Rebuild-update" / "old.dmg", "x"), put(dir / "tmp" / "MW3-Rebuild-update" / "fresh.dmg", "x");
       fs::last_write_time(dir / "tmp" / "MW3-Rebuild-update" / "old.dmg", fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+      // a game's package and an original's that a crash left (two hours old), in their folders (the originals' marked)
+      put(dir / "tmp" / "MW3-Rebuild-games" / "stale.zip", "x"), put(dir / "tmp" / "MW3-Rebuild-originals" / sdlfe::games::kOriginalMark, "");
+      put(dir / "tmp" / "MW3-Rebuild-originals" / "stale.iso", "x");
+      for (const char* f : {"MW3-Rebuild-games/stale.zip", "MW3-Rebuild-originals/stale.iso"})
+        fs::last_write_time(dir / "tmp" / f, fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+    }
+    if (n == "picked") {  // an unmarked MW3-Rebuild-originals is not the launcher's: kept
+      put(dir / "tmp" / "MW3-Rebuild-originals" / "theirs.iso", "x");
+      fs::last_write_time(dir / "tmp" / "MW3-Rebuild-originals" / "theirs.iso", fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
     }
     if (n == "differs") put(L / "rebuild-game-folder.txt", "game=btech\n"), put(L / "music" / "track03.ogg", "another rip");
     if (n == "stopped" || n == "not_ready") {
@@ -4221,7 +4230,9 @@ TEST(sdl_program_launcher_moves_its_copies_into_the_game_folder) {
       EXPECT(read(L / "music" / "track03.ogg") == "the player's rip" && read(L / "notes.txt") == "the game wrote this");
       EXPECT(!fs::exists(old, ec) && none_of_ours(L) && has(log, "carried over and checked first: "));
       EXPECT(!fs::exists(dir / "tmp" / "MW3-Rebuild-update" / "old.dmg", ec) && fs::exists(dir / "tmp" / "MW3-Rebuild-update" / "fresh.dmg", ec));
+      EXPECT(!fs::exists(dir / "tmp" / "MW3-Rebuild-games", ec) && !fs::exists(dir / "tmp" / "MW3-Rebuild-originals", ec));
     } else if (n == "picked") {
+      EXPECT(fs::exists(dir / "tmp" / "MW3-Rebuild-originals" / "theirs.iso", ec) && !fs::exists(dir / "tmp" / "MW3-Rebuild-games", ec));
       EXPECT(tag_in(P) && fs::is_regular_file(P / "btech", ec) && read(P / "btech") == new_sh && read(P / "install" / "data.bin") == "files");
       EXPECT(none_of_ours(P) && !fs::exists(L, ec) && has(log, "removed (the new one in "));
     } else if (n == "stranger") {

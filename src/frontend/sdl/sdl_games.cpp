@@ -797,6 +797,10 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
   std::error_code ec;
   const fs::path dl_dir = fs::temp_directory_path(ec) / "MW3-Rebuild-games";  // ours alone
   fs::create_directories(dl_dir, ec);
+  struct EmptyGoes {  // the folder too, once its download is removed (it stays while another one is in it)
+    fs::path dir;
+    ~EmptyGoes() { std::error_code e; if (fs::is_empty(dir, e)) fs::remove(dir, e); }
+  } empty_goes{dl_dir};
   const std::string path = (dl_dir / file->name).string();
   // GitHub first, git.owenmorgan.com when it fails (download_checked), each against its SHA256SUMS line.
   const Fetched f = download_checked(r, file->name, path,
