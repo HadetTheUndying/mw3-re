@@ -9,12 +9,61 @@ macOS does not enforce `ulimit -v`, so this polls the child's resident size
 the child's (128 + N when signal N killed it), or 124 on timeout, 125 over
 the memory cap. Ctrl+C, SIGTERM or SIGHUP to the wrapper kill the child's
 group too, and anything the child leaves in its group is killed at the end.
+On Windows (2026-11-29) the child runs in a Job Object: the job's memory is
+read for the cap and the peak, and closing the job kills whatever is in it.
 """
 import os
 import signal
 import subprocess
 import sys
 import time
+
+
+WINDOWS = os.name == 'nt'
+
+
+class Job:
+    """Windows: a Job Object the child is put in, killed with it when closed (KILL_ON_JOB_CLOSE)."""
+
+    def __init__(self, child):
+        import ctypes
+        from ctypes import wintypes
+        self.k = k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.OpenProcess.restype = wintypes.HANDLE
+        self.h = k.CreateJobObjectW(None, None)
+
+        class Basic(ctypes.Structure):
+            _fields_ = [('a', ctypes.c_int64), ('b', ctypes.c_int64), ('flags', wintypes.DWORD), ('min', ctypes.c_size_t),
+                        ('max', ctypes.c_size_t), ('active', wintypes.DWORD), ('affinity', ctypes.c_size_t),
+                        ('prio', wintypes.DWORD), ('sched', wintypes.DWORD)]
+
+        class Io(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ('r', 'w', 'o', 'rb', 'wb', 'ob')]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [('basic', Basic), ('io', Io), ('proc_limit', ctypes.c_size_t), ('job_limit', ctypes.c_size_t),
+                        ('proc_peak', ctypes.c_size_t), ('job_peak', ctypes.c_size_t)]
+
+        self.Extended, self.ctypes = Extended, ctypes
+        info = Extended()
+        info.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k.SetInformationJobObject(wintypes.HANDLE(self.h), 9, ctypes.byref(info), ctypes.sizeof(info))
+        p = k.OpenProcess(0x1F0FFF, False, child.pid)  # PROCESS_ALL_ACCESS
+        k.AssignProcessToJobObject(wintypes.HANDLE(self.h), wintypes.HANDLE(p))
+        k.CloseHandle(wintypes.HANDLE(p))
+
+    def kb(self):  # the job's committed memory now is not given; its peak is, and it only grows
+        from ctypes import wintypes
+        info = self.Extended()
+        self.k.QueryInformationJobObject(wintypes.HANDLE(self.h), 9, self.ctypes.byref(info), self.ctypes.sizeof(info), None)
+        return info.job_peak // 1024
+
+    def close(self):  # once: the handle value may be reused after
+        from ctypes import wintypes
+        if self.h:
+            self.k.CloseHandle(wintypes.HANDLE(self.h))
+            self.h = None
 
 
 def rss_kb(pid):
@@ -39,20 +88,25 @@ def main():
         elif flag == '--log':
             log = open(val, 'a')
     cmd = argv[1:]
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, stop)
-    child = subprocess.Popen(cmd, start_new_session=True)
+    for sig in (signal.SIGTERM, getattr(signal, 'SIGHUP', None)):
+        if sig is not None:
+            signal.signal(sig, stop)
+    child = subprocess.Popen(cmd) if WINDOWS else subprocess.Popen(cmd, start_new_session=True)
+    job = Job(child) if WINDOWS else None
     started = time.time()
     try:
-        code, t0, peak = watch(child, mem_gb, secs, log)
+        code, t0, peak = watch(child, mem_gb, secs, log, job)
     except KeyboardInterrupt:
         code, t0, peak = 130, started, 0
         print('run_capped: interrupted, killing the test', file=sys.stderr, flush=True)
     finally:
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        if job:
+            job.close()
+        else:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         child.wait()
     if code < 0:
         code = 128 - code
@@ -60,7 +114,7 @@ def main():
     return code
 
 
-def watch(child, mem_gb, secs, log):
+def watch(child, mem_gb, secs, log, job=None):
     t0 = last_log = time.time()
     peak = 0
     code = None
@@ -70,7 +124,7 @@ def watch(child, mem_gb, secs, log):
         if code is not None:
             break
         try:
-            kb = rss_kb(child.pid)
+            kb = job.kb() if job else rss_kb(child.pid)
         except (ProcessLookupError, OSError):
             continue
         peak = max(peak, kb)
@@ -82,7 +136,10 @@ def watch(child, mem_gb, secs, log):
         if why:
             print(f'run_capped: killed ({"memory" if why == 125 else "time"}: {kb / 1048576:.2f} GB, '
                   f'{now - t0:.0f} s)', file=sys.stderr, flush=True)
-            os.killpg(child.pid, signal.SIGKILL)
+            if job:
+                job.close()
+            else:
+                os.killpg(child.pid, signal.SIGKILL)
             child.wait()
             code = why
     return code, t0, peak
