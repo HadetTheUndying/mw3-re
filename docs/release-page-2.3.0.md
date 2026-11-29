@@ -24,8 +24,8 @@ Rebuild, The Crescent Hawk's Inception and The Crescent Hawks' Revenge for you a
   before the old copy goes.
 - **Games you installed yourself update where they are,** and a game installed in the BattleTech folder by its own
   Setup or dmg is found and linked.
-- **Missing game files are fetched for you.** The launcher looks for your own copy first and downloads only when it
-  finds none. A card that can't play says what it lacks.
+- **Your own copy of the game is found for you** (an install, a disc or a disc image), or you pick it. A card that
+  can't play says what it lacks.
 - **A game that stops at its start says why,** and its setup screen opens.
 - **Fixes:** a game's crash box shows again; games leave updates to the launcher; on Windows a game's long answer is
   read whole (mech1-remake-re issue #2); on Linux a game started from the launcher's AppImage no longer takes itself

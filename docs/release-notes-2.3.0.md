@@ -17,11 +17,11 @@ The Crescent Hawk's Inception 1.2.0 and The Crescent Hawks' Revenge 1.1.0. It of
   folder. (For games released from now on.)
 - **A game in the BattleTech folder is found and linked,** wherever the BattleTech folder was put, when it was
   installed by its own Setup or from its dmg.
-- **Missing game files are fetched without a press.** When an installed game says its original files are missing,
-  its card gets them for you. The launcher looks for your own copy first (an installed game, a disc in a drive, an
-  image the game knows) and downloads only when it finds none. CANCEL on the card stops it.
+- **Your own copy of the game is found for you.** When an installed game is missing its original files, the
+  launcher looks for your copy (an installed game, a disc in a drive, or a disc image) and sets the game up from
+  it, or you pick it yourself. CANCEL on the card stops the search.
 - **A card that can't play says what it lacks.** MechWarrior 3's and Pirate's Moon's cards say GET GAME FILES when
-  their files are missing. When a fetch fails, the card's line says GET GAME FILES tries again.
+  their files are missing.
 - **A game that stops at its start says why.** The status line shows the game's last words and its own setup screen
   opens. Before, it said only "closed with an error" and pointed at its log.
 - **Windows: the Setup installs just for you by default,** into the BattleTech folder in your user's Programs
