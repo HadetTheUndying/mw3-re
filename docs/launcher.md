@@ -2014,20 +2014,27 @@ on its pages, stopped by its id, nothing installed).
 **Over the shoulder (2026-11-30).** A standard user who picks "all users" types an administrator's name and
 password, and the Setup then runs as that administrator: its HKCU and `%APPDATA%` are the administrator's, not the
 player's. So an all-users Setup first asks who started it. `ExecAsOriginalUser` runs `whoami /user` as the
-starting account, into a fresh `BattleTech-setup-<time>` folder under ProgramData (Users may create files there;
-the folder is removed at the end). That SID is compared with the Setup's own. When they differ, three things use
-the starting account instead of the administrator:
+starting account, into a fresh folder under ProgramData named `BattleTech-setup-<GUID>` (CoCreateGuid, so no
+other local user can know the name in time; Users may create files there; the folder is made new, never reused,
+and removed at the end). The file counts only when it holds exactly one line with a local account's SID
+(`S-1-5-21-` and digits). That SID is compared with the Setup's own. When they differ, four things use the
+starting account instead of the administrator:
 - **The launcher's other-mode copy.** `TakeOverOtherMode` also reads `HKU\<SID>`. The player's own (only for me)
   copy is taken over like HKCU's: the same folder in place, or its uninstaller run as that account.
 - **The family record.** It is read from that account's `%APPDATA%\BattleTech`, found from its User Shell Folders
   and the machine's profile list, not from cmd, whose code page would spoil a name. It is written there by that
   account's own process (copied from the shared folder), so the file is the player's.
-- **The taskbar pins.** They are left as they are, for the launcher's first start as that account.
+- **The old shared registration** (`ReadOld`, a 2.2.0 install only for that player) is read from `HKU\<SID>`
+  before the administrator's HKCU. A launcher there is taken over as above; MechWarrior 3 alone's shortcuts are
+  repointed in that account's own Start menu and desktop.
+- **The taskbar pins.** They are left as they are. Repointing a pin that goes to a missing copy is the launcher's
+  job at its start, as that account (a follow-up, useful beyond this case).
 The same account (an administrator who elevated) or one the Setup can't tell (Run as administrator, where the
-original user is the administrator too; any step that fails): nothing changes, and the log says which.
+original user is the administrator too; any step that fails, an exception from `ExecAsOriginalUser` included):
+nothing changes, and the log says which.
 Uninstalling reads nothing of the player's. Case 1 checks the same-account path ("started by this account", no
 shared folder left). A real second account is needed for the over-the-shoulder path itself, and it is not run
-by the cases. The old shared registration (`ReadOld`) still reads only HKCU and HKLM.
+by the cases.
 
 ## Two homes for every release (2026-11-22)
 

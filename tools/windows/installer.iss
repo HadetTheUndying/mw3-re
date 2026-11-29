@@ -170,6 +170,7 @@ const
 var
   OldFound: Boolean;    { an old registration was read }
   OldRoot: Integer;     { its hive }
+  OldKeyAt: String;     { its key in that hive: OldKey, or <SID>\OldKey under HKU }
   OldDir, OldUninstaller, OldTasks: String;
   OldShape: String;     { 'launcher', 'alone', 'other' }
   Notes: String;        { said on the last page }
@@ -240,31 +241,76 @@ var
   StarterKnown: Boolean;
   StarterSid, StarterAppData, StarterSwap: String;
 
-// whoami /user /fo csv /nh: "name","S-1-5-..."
-function SidOf(const Line: String): String;
+function CoCreateGuid(var Guid: TGUID): Integer; external 'CoCreateGuid@ole32.dll stdcall';
+
+// A fresh GUID, '' if none: the hand-off folder's name, so no other local user can know it beforehand.
+function NewGuid(): String;
+var
+  G: TGUID;
+  I: Integer;
+begin
+  Result := '';
+  if CoCreateGuid(G) <> 0 then exit;
+  Result := Format('%.8x-%.4x-%.4x-', [G.D1, G.D2, G.D3]);
+  for I := 0 to 7 do begin
+    Result := Result + Format('%.2x', [G.D4[I]]);
+    if I = 1 then Result := Result + '-';
+  end;
+end;
+
+// A local account's SID (S-1-5-21-<digits and dashes>), or ''.
+function AccountSid(const S: String): String;
 var
   I: Integer;
 begin
-  Result := Trim(Line);
-  I := Pos('","', Result);
-  if I > 0 then Result := Copy(Result, I + 3, MaxInt);
-  StringChangeEx(Result, '"', '', True);
-  Result := Trim(Result);
-  if Copy(Result, 1, 4) <> 'S-1-' then Result := '';
+  Result := '';
+  if (Length(S) < 12) or (Copy(S, 1, 9) <> 'S-1-5-21-') then exit;
+  for I := 10 to Length(S) do
+    if not (((S[I] >= '0') and (S[I] <= '9')) or (S[I] = '-')) then exit;
+  Result := S;
+end;
+
+// whoami /user /fo csv /nh: one line, "name","S-1-5-21-...". Anything else (more lines, no such SID): ''.
+function SidOf(const Text: String): String;
+var
+  Lines: TStringList;
+  I, Count: Integer;
+  Line: String;
+begin
+  Result := '';
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Text;
+    Count := 0;
+    for I := 0 to Lines.Count - 1 do
+      if Trim(Lines[I]) <> '' then begin
+        Count := Count + 1;
+        Line := Trim(Lines[I]);
+      end;
+  finally
+    Lines.Free;
+  end;
+  if Count <> 1 then exit;
+  I := Pos('","', Line);
+  if (I = 0) or (Copy(Line, Length(Line), 1) <> '"') then exit;
+  Result := AccountSid(Copy(Line, I + 3, Length(Line) - I - 3));
 end;
 
 function OwnSid(): String;
 var
   Output: TExecOutput;
-  Code: Integer;
+  Code, I: Integer;
+  Text: String;
 begin
   Result := '';
-  if ExecAndCaptureOutput(ExpandConstant('{sys}\whoami.exe'), '/user /fo csv /nh', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) and
-     (GetArrayLength(Output.StdOut) > 0) then Result := SidOf(Output.StdOut[0]);
+  if not ExecAndCaptureOutput(ExpandConstant('{sys}\whoami.exe'), '/user /fo csv /nh', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) or (Code <> 0) then exit;
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do Text := Text + Output.StdOut[I] + #13#10;
+  Result := SidOf(Text);
 end;
 
-// That account's %APPDATA%: its User Shell Folders value, %USERPROFILE% from the machine's profile list.
-function AppDataOf(const Sid: String): String;
+// One of that account's folders (AppData, Desktop): its User Shell Folders value, %USERPROFILE% from the machine's
+// profile list; Usual (under the profile) when the value is missing or names another variable; '' with no profile.
+function ShellFolderOf(const Sid, Name, Usual: String): String;
 var
   Profile: String;
 begin
@@ -272,9 +318,9 @@ begin
   if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + Sid, 'ProfileImagePath', Profile) then exit;
   StringChangeEx(Profile, '%SystemDrive%', ExpandConstant('{sd}'), True);
   Profile := RemoveBackslash(Profile);
-  if RegQueryStringValue(HKU, Sid + '\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders', 'AppData', Result) then
+  if RegQueryStringValue(HKU, Sid + '\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders', Name, Result) then
     StringChangeEx(Result, '%USERPROFILE%', Profile, True);
-  if (Result = '') or (Pos('%', Result) > 0) then Result := Profile + '\AppData\Roaming';
+  if (Result = '') or (Pos('%', Result) > 0) then Result := Profile + '\' + Usual;
   Result := RemoveBackslash(Result);
 end;
 
@@ -282,21 +328,32 @@ end;
 // at the end) are then set.
 function Starter(): Boolean;
 var
-  Own, Sid, Swap, F: String;
+  Own, Sid, Guid, Swap, F: String;
   Raw: AnsiString;
   Code: Integer;
+  Made: Boolean;
 begin
   if not StarterKnown then begin
     StarterKnown := True;
     if IsAdminInstallMode then begin
       Own := OwnSid();
       Sid := '';
-      Swap := ExpandConstant('{commonappdata}\BattleTech-setup-') + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(Random(1000000));
-      F := Swap + '\starter.txt';
-      if CreateDir(Swap) and
-         ExecAsOriginalUser(ExpandConstant('{cmd}'), '/s /c ""' + ExpandConstant('{sys}\whoami.exe') + '" /user /fo csv /nh > "' + F + '""', '',
-                            SW_HIDE, ewWaitUntilTerminated, Code) and
-         LoadStringFromFile(F, Raw) then Sid := SidOf(String(Raw));
+      Swap := '';
+      Made := False;
+      Guid := NewGuid();
+      if Guid <> '' then begin
+        Swap := ExpandConstant('{commonappdata}\BattleTech-setup-') + Guid;
+        F := Swap + '\starter.txt';
+        Made := CreateDir(Swap);  // never one that is there already
+        try
+          if Made and
+             ExecAsOriginalUser(ExpandConstant('{cmd}'), '/s /c ""' + ExpandConstant('{sys}\whoami.exe') + '" /user /fo csv /nh > "' + F + '""', '',
+                                SW_HIDE, ewWaitUntilTerminated, Code) and
+             (Code = 0) and LoadStringFromFile(F, Raw) then Sid := SidOf(String(Raw));
+        except
+          Say('asking the account that started this Setup failed: ' + GetExceptionMessage);
+        end;
+      end;
       if (Own = '') or (Sid = '') then
         Say('the account that started this Setup: unknown (this one ' + Own + '); nothing else read')
       else if CompareText(Own, Sid) = 0 then
@@ -304,7 +361,7 @@ begin
       else if not RegKeyExists(HKU, Sid) then
         Say('started by ' + Sid + ', whose registry is not loaded: nothing else read')
       else begin
-        StarterAppData := AppDataOf(Sid);
+        StarterAppData := ShellFolderOf(Sid, 'AppData', 'AppData\Roaming');
         if StarterAppData = '' then Say('started by ' + Sid + ', whose profile is not listed: nothing else read')
         else begin
           StarterSid := Sid;
@@ -312,7 +369,7 @@ begin
           Say('started by another account: ' + Sid + ' (its AppData ' + StarterAppData + '); this Setup runs as ' + Own);
         end;
       end;
-      if StarterSwap = '' then DelTree(Swap, True, True, True);
+      if Made and (StarterSwap = '') then DelTree(Swap, True, True, True);
     end;
   end;
   Result := StarterSid <> '';
@@ -326,14 +383,15 @@ begin
 end;
 
 { The old registration, wherever it is: the machine's (64- then 32-bit view), then the user's. }
-function ReadOld(Root: Integer): Boolean;
+function ReadOld(Root: Integer; const Key: String): Boolean;
 begin
-  Result := RegQueryStringValue(Root, OldKey, 'Inno Setup: App Path', OldDir);
+  Result := RegQueryStringValue(Root, Key, 'Inno Setup: App Path', OldDir);
   if not Result then exit;
   OldRoot := Root;
-  if not RegQueryStringValue(Root, OldKey, 'UninstallString', OldUninstaller) then OldUninstaller := '';
+  OldKeyAt := Key;
+  if not RegQueryStringValue(Root, Key, 'UninstallString', OldUninstaller) then OldUninstaller := '';
   OldUninstaller := RemoveQuotes(OldUninstaller);
-  if not RegQueryStringValue(Root, OldKey, 'Inno Setup: Selected Tasks', OldTasks) then OldTasks := '';
+  if not RegQueryStringValue(Root, Key, 'Inno Setup: Selected Tasks', OldTasks) then OldTasks := '';
 end;
 
 function ShapeOf(const Dir: String): String;
@@ -352,9 +410,11 @@ function InitializeSetup(): Boolean;
 begin
   Result := True;
   { One at a time: the first found is the one (x64 only, ArchitecturesAllowed). }
-  OldFound := ReadOld(HKLM64);
-  if not OldFound then OldFound := ReadOld(HKLM32);
-  if not OldFound then OldFound := ReadOld(HKCU);
+  OldFound := ReadOld(HKLM64, OldKey);
+  if not OldFound then OldFound := ReadOld(HKLM32, OldKey);
+  // Over the shoulder: the player's own (a 2.2.0 install only for them), before this administrator's.
+  if not OldFound and IsAdminInstallMode and Starter() then OldFound := ReadOld(HKU, StarterSid + '\' + OldKey);
+  if not OldFound then OldFound := ReadOld(HKCU, OldKey);
   if not OldFound then begin
     Say('no earlier registration {' + '{#SharedAppId}}');
     exit;
@@ -595,7 +655,7 @@ begin
     CreateShellLink(ExpandConstant('{autoprograms}\{#Shortcut}.lnk'), '{#ShortcutCommentPas}', Exe, '', App, '', 0, SW_SHOWNORMAL);
   if WizardIsTaskSelected('desktopicon') and not FileExists(ExpandConstant('{autodesktop}\{#Shortcut}.lnk')) then
     CreateShellLink(ExpandConstant('{autodesktop}\{#Shortcut}.lnk'), '{#ShortcutCommentPas}', Exe, '', App, '', 0, SW_SHOWNORMAL);
-  // Pins are in the player's profile: this account's, or left to the launcher's first start as that account.
+  // Pins are in the player's profile: this account's here; that account's are the launcher's to repoint at its start.
   if AsStarter then Say('that account''s taskbar pins to ' + Old + ' left as they are')
   else RepointPins(Old, Exe);
 end;
@@ -651,13 +711,17 @@ begin
   if OldRoot = HKCU then begin
     Programs := ExpandConstant('{userprograms}');
     Desktop := ExpandConstant('{userdesktop}');
+  end else if OldRoot = HKU then begin
+    Programs := StarterAppData + '\Microsoft\Windows\Start Menu\Programs';
+    Desktop := ShellFolderOf(StarterSid, 'Desktop', 'Desktop');
   end else begin
     Programs := ExpandConstant('{commonprograms}');
     Desktop := ExpandConstant('{commondesktop}');
   end;
   Repoint(Programs + '\{#OldShortcut}.lnk', Launcher, Game);
   Repoint(Desktop + '\{#OldShortcut}.lnk', Launcher, Game);
-  RepointPins(Launcher, Game);
+  if OldRoot = HKU then Say('that account''s taskbar pins to ' + Launcher + ' left as they are')
+  else RepointPins(Launcher, Game);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -671,7 +735,7 @@ begin
   WriteRoot();
   TakeOverOtherMode();
   if not OldFound then exit;
-  if OldShape = 'launcher' then TakeOver(OldRoot, OldKey, OldDir, OldUninstaller, 'earlier BattleTech launcher', False)
+  if OldShape = 'launcher' then TakeOver(OldRoot, OldKeyAt, OldDir, OldUninstaller, 'earlier BattleTech launcher', OldRoot = HKU)
   else if OldShape = 'alone' then HandOverAlone();
 end;
 
