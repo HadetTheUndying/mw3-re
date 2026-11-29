@@ -41,6 +41,7 @@ int unsetenv(const char* name) { return _putenv_s(name, ""); }
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
+#include "rekit/manifest.h"
 #include "test_keys.h"
 #if MW3_HAVE_LIBARCHIVE
 #if defined(_WIN32)  // archive_entry.h brings in <windows.h>: none of its macros (max, near, small) past here
@@ -4080,6 +4081,207 @@ TEST(sdl_program_launcher_counts_updates) {
   }
   shutdown(srv, SHUT_RDWR), close(srv);
   server.join();
+  if (!check::failures) fs::remove_all(base, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+// The launcher's copies move into the game's folder L at their next UPDATE (2026-11-28, the family folder; docs/launcher.md,
+// The game's folder): its program directly in L, the older copy removed once the new one answers --status ready, its data
+// (install/, music/, anything the game wrote there) copied into L and checked first, never only moved. MW3_GAMES_DIR
+// stands in for the family root (L = <it>/BattleTech Rebuild) as for the old games folder (<it>/btech).
+//   default: 2.2.0's games/btech, with game files, a player's music rip and a file the game wrote, into L.
+//   picked: 2.x INSTALL TO's <P>/btech/ into <P> itself; the program, named as the key, takes its place (Linux's mw3).
+//   stranger: L holds a file not ours: the update stays in games/btech, L untouched.
+//   differs: L's music/ already holds another rip: the new copy goes in, the older copy stays whole.
+//   stopped: a move a stop left (the new copy in L, the older still there) finished at the next start.
+//   not_ready: the same, the new copy's files not ready: the older copy stays.
+//   swap: a swap a stop left part way (L's record out, the old copy aside) put back at the start.
+//   in_l: an update of the copy in L: a file the game wrote there (not in its file list) and a music rip stay.
+TEST(sdl_program_launcher_moves_its_copies_into_the_game_folder) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string base = std::string(MW3_TEST_TMP) + "/launcher_moves";
+  fs::remove_all(base, ec);
+  auto read = [](const fs::path& f) {
+    std::ifstream in(f, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  auto put = [](const fs::path& f, const std::string& text) {
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    std::ofstream(f, std::ios::binary) << text;
+  };
+  auto program = [](const std::string& version, const char* state) {
+    return "#!/bin/sh\nif [ \"$1\" = --status ]; then echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"" + version +
+           "\", \"files\": {\"state\": \"" + state + "\", \"where\": \"/x\"}, \"first_run\": {\"pending\": []}, \"needs\": []}'; exit 0; fi\nexit 0\n";
+  };
+  auto copy_at = [&](const fs::path& dir, const std::string& tag, const std::string& sh) {  // a launcher's copy, as it leaves one
+    put(dir / "btech", sh);
+    fs::permissions(dir / "btech", fs::perms::owner_all, ec);
+    put(dir / "rebuild-game.txt", "game=btech\ntag=" + tag + "\nfrom=github\n");
+  };
+  struct Case {
+    const char* name;
+    bool press;  // UPDATE pressed (MW3_LAUNCHER_GAME_INSTALL)
+  };
+  for (const Case& c : {Case{"default", true}, Case{"picked", true}, Case{"stranger", true}, Case{"differs", true}, Case{"stopped", false},
+                        Case{"not_ready", false}, Case{"swap", false}, Case{"in_l", true}}) {
+    const std::string n = c.name;
+    const fs::path dir = fs::path(base) / n, games = dir / "games", L = games / "BattleTech Rebuild", old = games / "btech", P = dir / "Picked" / "BattleTech Rebuild";
+    for (const char* d : {"api", "wd/music", "tmp", "rel"}) fs::create_directories(dir / d, ec);
+    put(dir / "wd" / "music" / "track02.wav", "x");
+    for (const char* repo : {"mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"}) put(dir / "api" / (std::string(repo) + ".json"), "[]");
+    put(games / "rebuild-games.txt", "# the launcher's games folder\n");
+    const std::string old_sh = program("0.1.0", "ready"), new_sh = program("0.2.0", "ready");
+    if (n == "picked") {
+      put(P / "rebuild-games.txt", "# x\n"), put(P / "rebuild-game-folder.txt", "game=btech\n");
+      copy_at(P / "btech", "btech-v0.1.0", old_sh);
+      put(P / "install" / "mw3-install.txt", "ours\n"), put(P / "install" / "data.bin", "files");
+      put(dir / "wd" / "mw3.cfg", "games_btech=" + P.string() + "\n");
+    } else if (n == "in_l") {  // 2.3.0's own copy in L, its file list written at the install
+      put(L / "rebuild-game-folder.txt", "game=btech\n");
+      copy_at(L, "btech-v0.1.0", old_sh);
+      std::string why;
+      EXPECT(rekit::write_manifest(L.string(), {{"rebuild-game.txt", ""}, {"rebuild-game-folder.txt", ""}}, nullptr, &why));
+      put(L / "notes.txt", "the game wrote this"), put(L / "music" / "rip.ogg", "rip");
+    } else if (n == "swap") {  // L's own copy mid-swap: its record and program aside, a new entry half in
+      put(L / "rebuild-game-folder.txt", "game=btech\n");
+      put(L / ".rebuild-old" / ".rebuild-staging", ""), copy_at(L / ".rebuild-old", "btech-v0.1.0", old_sh);
+      put(L / "half-new.txt", "new"), put(L / "music" / "rip.ogg", "rip");
+    } else {
+      copy_at(old, "btech-v0.1.0", old_sh);
+      put(old / "install" / "mw3-install.txt", "ours\n"), put(old / "install" / "zbd" / "data.bin", std::string(4000, 'z'));
+      put(old / "music" / "track03.ogg", "the player's rip"), put(old / "notes.txt", "the game wrote this");
+    }
+    if (n == "stranger") put(L / "someone.txt", "not ours");
+    if (n == "differs") put(L / "rebuild-game-folder.txt", "game=btech\n"), put(L / "music" / "track03.ogg", "another rip");
+    if (n == "stopped" || n == "not_ready") {
+      put(L / "rebuild-game-folder.txt", "game=btech\n");
+      copy_at(L, "btech-v0.2.0", program("0.2.0", n == "stopped" ? "ready" : "missing"));
+    }
+    // The release: a zip holding the program, its sums, both lists.
+    const std::string zip = (dir / "rel" / "btech-v0.2.0-test.zip").string();
+    {
+      archive* z = archive_write_new();
+      archive_write_set_format_zip(z);
+      archive_write_open_filename(z, zip.c_str());
+      archive_entry* e = archive_entry_new();
+      archive_entry_set_pathname(e, "btech");
+      archive_entry_set_size(e, static_cast<la_int64_t>(new_sh.size()));
+      archive_entry_set_filetype(e, AE_IFREG);
+      archive_entry_set_perm(e, 0755);
+      archive_write_header(z, e);
+      archive_write_data(z, new_sh.data(), new_sh.size());
+      archive_entry_free(e);
+      archive_write_close(z);
+      archive_write_free(z);
+    }
+    const std::string zbytes = read(zip);
+    put(dir / "rel" / "SHA256SUMS", rekit::sha256_hex(reinterpret_cast<const uint8_t*>(zbytes.data()), zbytes.size()) + "  btech-v0.2.0-test.zip\n");
+    put(dir / "api" / "battletech-re.json",
+        "[{\"tag_name\": \"btech-v0.2.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"btech-v0.2.0-test.zip\", \"size\": " +
+            std::to_string(zbytes.size()) + ", \"browser_download_url\": \"file://" + zip + "\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file://" +
+            (dir / "rel" / "SHA256SUMS").string() + "\"}]}]");
+    put(dir / "catalog.json",
+        "{\"catalog\": 1, \"revision\": 4, \"families\": [{\"key\": \"bt\", \"name\": \"BattleTech\", \"order\": 4}], \"games\": [{\"key\": \"btech\", \"family\": \"bt\", "
+        "\"order\": 7, \"state\": \"released\", \"name\": \"BattleTech Rebuild\", \"title\": \"T\", \"heading\": \"H\", \"button\": \"B\", "
+        "\"description\": \"A line.\", \"repo\": \"battletech-re\", \"tag_prefix\": \"btech-v\", \"program\": \"btech\", \"assets\": {\"windows\": "
+        "\"{tag}-test.zip\", \"mac\": \"{tag}-test.zip\", \"linux\": \"{tag}-test.zip\"}, \"badge\": \"badge_mw3.png\", \"min_launcher\": \"1.5.2\"}]}");
+    std::vector<std::pair<std::string, std::string>> env{
+        {"MW3_GAMES_API", "file://" + dir.string() + "/api/{repo}.json"}, {"MW3_GAMES_DIR", games.string()}, {"MW3_CATALOG_URL", "file://" + dir.string() + "/catalog.json"},
+        {"MW3_LAUNCHER_FRAMES", "120"}, {"MW3_NO_IMPORT", "1"}, {"TMPDIR", (dir / "tmp").string()}, {"MW3_DOWNLOAD_LOCAL_HTTP", "1"},
+        {"MW3_PM_BIN", ""}, {"MW3_MW1_BIN", ""}, {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
+    if (c.press) env.push_back({"MW3_LAUNCHER_GAME_INSTALL", "btech"});
+    const char* tmp_was = std::getenv("TMPDIR");
+    const std::string tmp_keep = tmp_was ? tmp_was : "";
+    for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
+    const pid_t pid = spawn_launcher({"--write-dir", (dir / "wd").string(), "--window", "640x480", "--nosound", "--hidden"}, (dir / "launcher.log").string());
+    for (const auto& [k, v] : env) unsetenv(k.c_str());
+    if (tmp_was) setenv("TMPDIR", tmp_keep.c_str(), 1);
+    int status = 0;
+    EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    const std::string log = read(dir / "launcher.log");
+    std::printf("moves, %s:\n", c.name);
+    for (const char* what : {"games: btech: ", "games: btech now", "Nothing was installed", "stopped swap"})
+      for (size_t at = 0; (at = log.find(what, at)) != std::string::npos; ++at) std::printf("    %s\n", log.substr(at, log.find('\n', at) - at).c_str());
+    auto tag_in = [&](const fs::path& d) { return read(d / "rebuild-game.txt").find("tag=btech-v0.2.0\n") != std::string::npos; };
+    auto none_of_ours = [&](const fs::path& d) {  // no working folders of ours left behind
+      for (const char* w : {".rebuild-part", ".rebuild-old", ".rebuild-gone", ".rebuild-older"})
+        if (fs::exists(d / w, ec)) return false;
+      return true;
+    };
+    if (n == "default") {
+      EXPECT(tag_in(L) && read(L / "btech") == new_sh && read(L / "rebuild-game-folder.txt").find("game=btech\n") != std::string::npos);
+      EXPECT(read(L / "install" / "zbd" / "data.bin") == std::string(4000, 'z') && read(L / "install" / "mw3-install.txt") == "ours\n");
+      EXPECT(read(L / "music" / "track03.ogg") == "the player's rip" && read(L / "notes.txt") == "the game wrote this");
+      EXPECT(!fs::exists(old, ec) && none_of_ours(L) && has(log, "carried over and checked first: "));
+    } else if (n == "picked") {
+      EXPECT(tag_in(P) && fs::is_regular_file(P / "btech", ec) && read(P / "btech") == new_sh && read(P / "install" / "data.bin") == "files");
+      EXPECT(none_of_ours(P) && !fs::exists(L, ec) && has(log, "removed (the new one in "));
+    } else if (n == "stranger") {
+      EXPECT(tag_in(old) && read(L / "someone.txt") == "not ours" && !fs::exists(L / "btech", ec) && has(log, "so the update stays in"));
+      EXPECT(read(old / "music" / "track03.ogg") == "the player's rip" && read(old / "notes.txt") == "the game wrote this");
+    } else if (n == "differs") {
+      EXPECT(tag_in(L) && read(L / "music" / "track03.ogg") == "another rip" && has(log, "is there already and differs"));
+      EXPECT(read(old / "rebuild-game.txt").find("tag=btech-v0.1.0\n") != std::string::npos && read(old / "music" / "track03.ogg") == "the player's rip" && read(old / "install" / "zbd" / "data.bin") == std::string(4000, 'z'));
+    } else if (n == "stopped") {
+      EXPECT(!fs::exists(old, ec) && read(L / "notes.txt") == "the game wrote this" && read(L / "install" / "zbd" / "data.bin") == std::string(4000, 'z'));
+    } else if (n == "not_ready") {
+      EXPECT(fs::exists(old / "rebuild-game.txt", ec) && read(old / "notes.txt") == "the game wrote this" && has(log, "the new copy's files are missing"));
+    } else if (n == "in_l") {
+      EXPECT(tag_in(L) && read(L / "btech") == new_sh && read(L / "notes.txt") == "the game wrote this" && read(L / "music" / "rip.ogg") == "rip");
+      EXPECT(none_of_ours(L) && fs::exists(L / "rebuild-files.sha256", ec));
+    } else if (n == "swap") {
+      EXPECT(read(L / "rebuild-game.txt") == "game=btech\ntag=btech-v0.1.0\nfrom=github\n" && read(L / "btech") == old_sh);
+      EXPECT(!fs::exists(L / "half-new.txt", ec) && read(L / "music" / "rip.ogg") == "rip" && none_of_ours(L) && has(log, "stopped swap"));
+    }
+  }
+  if (!check::failures) fs::remove_all(base, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+// UNINSTALL takes the launcher's program and nothing the player put there (2026-11-28): in the game's folder L its
+// record, program and file list go, while what the game wrote beside it, music rips and the game files stay (and L
+// with them; a bare L goes, marks and all). An older launcher's games/<key> with a rip in its music/ keeps that folder.
+TEST(sdl_games_uninstall_keeps_the_players_files) {
+  namespace fs = std::filesystem;
+  using upgrades::update::Game;
+  std::error_code ec;
+  const fs::path base = fs::path(MW3_TEST_TMP) / "uninstall_keeps";
+  fs::remove_all(base, ec);
+  auto put = [](const fs::path& f, const std::string& text) {
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    std::ofstream(f, std::ios::binary) << text;
+  };
+  auto copy_in = [&](const fs::path& d) {
+    put(d / "mw3", "#!/bin/sh\n"), put(d / "lib" / "a.so", "lib"), put(d / "rebuild-game.txt", "game=mw3\ntag=v1.8.3\nfrom=github\n");
+  };
+  std::string why, error;
+  // L with the player's things in it.
+  const fs::path L = base / "L" / "MechWarrior 3";
+  put(L / "rebuild-game-folder.txt", "game=mw3\n"), copy_in(L);
+  EXPECT(rekit::write_manifest(L.string(), {{"rebuild-game.txt", ""}, {"rebuild-game-folder.txt", ""}}, nullptr, &why));
+  put(L / "notes.txt", "the game wrote this"), put(L / "music" / "track02.ogg", "rip"), put(L / "install" / "Mech3.exe", "x");
+  EXPECT(sdlfe::games::uninstall(L.string(), Game::kMw3, &error));
+  EXPECT(!fs::exists(L / "mw3", ec) && !fs::exists(L / "lib", ec) && !fs::exists(L / "rebuild-game.txt", ec) && !fs::exists(L / "rebuild-files.sha256", ec));
+  EXPECT(fs::exists(L / "notes.txt", ec) && fs::exists(L / "music" / "track02.ogg", ec) && fs::exists(L / "install" / "Mech3.exe", ec) &&
+         fs::exists(L / "rebuild-game-folder.txt", ec));
+  for (const char* w : {".rebuild-old", ".rebuild-gone"}) EXPECT(!fs::exists(L / w, ec));
+  // A bare L: gone.
+  const fs::path bare = base / "bare" / "MechWarrior 3";
+  put(bare / "rebuild-game-folder.txt", "game=mw3\n"), put(bare / "rebuild-games.txt", "# x\n"), copy_in(bare);
+  EXPECT(rekit::write_manifest(bare.string(), {{"rebuild-game.txt", ""}, {"rebuild-game-folder.txt", ""}, {"rebuild-games.txt", ""}}, nullptr, &why));
+  EXPECT(sdlfe::games::uninstall(bare.string(), Game::kMw3, &error) && !fs::exists(bare, ec));
+  // An older launcher's games/mw3: a rip in its music/ keeps it; without one, it all goes.
+  const fs::path games = base / "games", kept = base / "games2";
+  copy_in(games / "mw3"), put(games / "mw3" / "music" / "track03.ogg", "rip");
+  EXPECT(sdlfe::games::uninstall(games.string(), Game::kMw3, &error));
+  EXPECT(fs::exists(games / "mw3" / "music" / "track03.ogg", ec) && !fs::exists(games / "mw3" / "mw3", ec) && !fs::exists(games / "mw3" / "rebuild-game.txt", ec));
+  copy_in(kept / "mw3");
+  EXPECT(sdlfe::games::uninstall(kept.string(), Game::kMw3, &error) && !fs::exists(kept / "mw3", ec));
   if (!check::failures) fs::remove_all(base, ec);
 }
 #endif

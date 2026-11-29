@@ -34,7 +34,40 @@ std::string root_moved(const std::string& root, const std::string& cfg);
 // when it is not there.
 std::string program_in(const std::string& dir, u::Game g);
 
-// The game installed under `root`: its record and program; false when there is none (or no program in it).
+// The game's folder L (2026-11-28, re-setup-kit's family folder; docs/launcher.md, The game's folder): where a copy
+// the launcher installs goes, its program directly in it, as a Setup's or a dmg's copy. MW3_GAMES_DIR/<Game> in the
+// checks, none for a hidden run without it, else rekit::family_root's (the recorded root, else the default; `why` its
+// fallback) /<Game>.
+std::string family_place(u::Game g, bool hidden, std::string* why = nullptr);
+// A swap or a removal in g's folder L that a stop left part way, mended (only in a folder marked g's): the new copy
+// whole when its record is in, else the old one back; leftovers of ours cleared.
+void mend(const std::string& folder, u::Game g);
+// The launcher's copy of g at `place` (a games folder, a game's folder L): `place` itself when it holds the
+// launcher's record for g, else an older launcher's <place>/<key> when that does, else `place`.
+std::string copy_dir(const std::string& place, u::Game g);
+// Whether a copy of g can go into `folder` as L: missing or empty; or g's (its mark) holding the launcher's copy of
+// g, or nothing but what stays with it (install/, music/, video/, an older launcher's <key>/, the kit's own files).
+// False with why (a stranger named: a Setup's copy, someone's files, another game's).
+bool can_place(const std::string& folder, u::Game g, std::string* why);
+// After an install into `folder` (L): its parent recorded as the family root (battletech-root.txt, by "launcher")
+// when rekit::may_record_run allows it; never in the checks (MW3_GAMES_DIR) or a hidden run.
+void record_family_root(const std::string& folder, bool hidden);
+// The launcher's older copy of g (`old`: an older launcher's <games>/<key> or <L>/<key>, put aside in L for the swap)
+// once its copy in `folder` (L) is in place (2026-11-28: "remove the old one, transfer old saves over"): removed when
+// L's program answers --status for g with its files ready, and only while `old` carries the launcher's record. Its data
+// first (install/, music/, video/, anything its manifest doesn't list, or without one anything the new copy lacks)
+// copied into L, each checked file by file (SHA-256), never only moved; one that can't be, or that L holds already
+// otherwise, and `old` stays whole. The words say what was done or why not; tried again at the next start.
+struct Moved {
+  bool removed = false;
+  std::string words, install_from, install_to;  // install_*: install/ carried (the game's install= to follow)
+  std::vector<std::string> carried;
+};
+// `repoint(from, to)`: install/ carried, called before the older copy is removed (the game's install= follows).
+using Repoint = std::function<void(const std::string& from, const std::string& to)>;
+Moved finish_move(const std::string& folder, u::Game g, const std::string& old, const Repoint& repoint = nullptr);
+
+// The game installed under `root` (copy_dir's): its record and program; false when there is none (or no program in it).
 bool installed(const std::string& root, u::Game g, u::InstalledGame* record, std::string* program);
 
 // A program's version as its file holds it ("MW3-PROGRAM-VERSION:pm-v1.2.3"), read, never run. Empty when none.
@@ -63,11 +96,15 @@ struct Done {
   std::string where;           // get_original: the folder now holding the game's files, when ok
   u::Game game = u::Game::kMw3;
   bool github = false;  // install_release, ok: its package came from GitHub, not another home (2.1.0, counts)
+  Moved moved;          // the launcher's work: an older copy's finish_move after an install into L
 };
 
 // INSTALL and UPDATE: the release's file for this platform and its SHA256SUMS downloaded, the file checked
 // against its line (nothing installed without it), unpacked, and put in place of the game's folder.
-Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter = nullptr);
+// `folder`: `root` is the game's folder L (2026-11-28): the program directly in it, the swap inside it (what stays
+// never moves); else an older launcher's games folder, the copy in <root>/<key>.
+Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter = nullptr,
+                     bool folder = false);
 
 // INSTALL FROM FILE: what a SHA256SUMS beside the file says of it.
 struct FileCheck {
@@ -76,8 +113,11 @@ struct FileCheck {
 };
 FileCheck check_file(const std::string& file);
 // The file unpacked; which game it is found from the program inside (one game's package, not the full one), then
-// put in place of that game's folder. `sha256` is the file's (check_file's).
-Done install_file(const std::string& root, const std::string& file, const std::string& sha256, const Progress& progress);
+// put in place of that game's folder: `folder_of(g)`'s L (2026-11-28), unpacked in `root` and moved there; `root`'s
+// <key> only for an older launcher's copy there while L can't take it (or when folder_of names none). `sha256` is the
+// file's (check_file's).
+Done install_file(const std::string& root, const std::function<std::string(u::Game)>& folder_of, const std::string& file,
+                  const std::string& sha256, const Progress& progress);
 
 // The player's own folder for a game (2026-11-22: "everything can be installed in the same location the user
 // picks"): its program (installed under it as under the games folder) and its game files (install/); pilots, saves,
@@ -172,8 +212,13 @@ struct Found {
 // defaults; marked as g's), Windows' uninstall entry for its Setup, the Mac's Applications folders. Each checked
 // (identify): present and g's.
 std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bool system);
-// The launcher's own copy of g under `root` removed: only a folder carrying the launcher's record. False with why.
+// The launcher's own copy of g under `root` removed: only a folder carrying the launcher's record. In a game's folder
+// L (`root` holding the record), only the copy's own entries: install/, music/, video/ and an older copy stay, and the
+// marks and L go when nothing else is left. False with why.
 bool uninstall(const std::string& root, u::Game g, std::string* error);
+// A game's folder (its mark) holding nothing but the marks: they and the folder removed (after an uninstall took the
+// copy, and its game files went after it).
+void drop_folder_if_bare(const std::string& folder);
 // How a linked copy (not the launcher's) can be uninstalled from the launcher (2026-11-24): its own Setup's uninstaller
 // (Windows: unins*.exe beside it), or its app or AppImage moved to the trash, so it can be taken back. kNone, with why:
 // a program loose in a folder (what else is in there is not ours to say), one whose package holds another game of ours,

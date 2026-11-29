@@ -3,7 +3,12 @@
 
 #include "frontend/sdl/sdl_update.h"
 #include "rekit/family_root.h"
-#include "rekit/game_folder.h"  // kGameFolderMark
+#include "rekit/files.h"
+#include "rekit/manifest.h"
+#include "rekit/game_folder.h"  // kGameFolderMark, first_stranger
+#include "rekit/game_location.h"
+#include "rekit/shared_original.h"
+#include "rekit/status.h"
 #include "rekit/hash.h"
 #include "rekit/data_folder.h"
 #include "rekit/archive.h"
@@ -28,6 +33,8 @@ extern char** environ;
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <fstream>
 #include <iterator>
 #include <string_view>
@@ -255,6 +262,71 @@ bool unpack(const std::string& file, const fs::path& into, const Progress& progr
 #endif
 }
 
+// Every regular file under `p` (or `p` itself, a file) by its relative path and SHA-256; links skipped.
+std::map<std::string, std::string> tree_hashes(const fs::path& p) {
+  std::map<std::string, std::string> out;
+  std::error_code ec;
+  if (fs::is_regular_file(fs::symlink_status(p, ec))) return {{"", rekit::sha256_file_hex(p.string())}};
+  for (auto it = fs::recursive_directory_iterator(p, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    if (it->is_symlink(ec)) {
+      it.disable_recursion_pending();
+      continue;
+    }
+    if (it->is_regular_file(ec)) out[fs::relative(it->path(), p, ec).generic_string()] = rekit::sha256_file_hex(it->path().string());
+  }
+  return out;
+}
+
+// `from` (a file or a folder) copied whole to `to` (missing): into <to>.part, every file's SHA-256 checked against the
+// original's, then renamed in. Nothing half-copied is left. False with why.
+bool copy_checked(const fs::path& from, const fs::path& to, std::string* why) {
+  std::error_code ec;
+  const fs::path part = to.parent_path() / (to.filename().string() + ".part");
+  fs::remove_all(part, ec);
+  if (fs::is_directory(fs::symlink_status(from, ec))) {
+    const rekit::CopyResult c = rekit::copy_folder(from.string(), part.string(), nullptr);
+    if (!c.ok) return *why = c.no_space ? "there is not room for it" : c.error, false;
+  } else if (!fs::copy_file(from, part, ec)) {
+    return *why = ec.message(), false;
+  }
+  if (tree_hashes(part) != tree_hashes(from)) return fs::remove_all(part, ec), *why = "the copy did not match the original", false;
+  fs::rename(part, to, ec);
+  if (ec) return fs::remove_all(part, ec), *why = ec.message(), false;
+  return true;
+}
+
+// A package that ships no list of its files gets one (the kit's rebuild-files.sha256), so later its data (what the
+// game writes beside its program) is told from it. Written before the launcher's record; the staging mark left out.
+void list_package(const fs::path& staged) {
+  std::error_code ec;
+  if (fs::exists(staged / rekit::kFilesManifest, ec)) return;
+  std::string why;
+  if (!rekit::write_manifest(staged.string(), {{kStagingMark, ""}}, nullptr, &why)) std::printf("mw3: launcher: games: no file list written: %s\n", why.c_str());
+}
+
+// What in an older copy is data, not its program (2026-11-28: "remove the old one, transfer old saves over"): install/,
+// music/, video/, and anything its manifest doesn't list (without a manifest, anything the new copy in L doesn't
+// have: when in doubt, it is kept). Never the launcher's or the kit's own files.
+std::vector<fs::path> data_of(const fs::path& old, const fs::path& folder) {
+  std::error_code ec;
+  std::vector<rekit::ManifestEntry> listed;
+  const bool has_list = rekit::parse_manifest(read_text(old / rekit::kFilesManifest), &listed) && !listed.empty();
+  std::set<fs::path> program;
+  for (const rekit::ManifestEntry& m : listed) program.insert(fs::path(m.path.substr(0, m.path.find('/'))));
+  std::vector<fs::path> out;
+  for (const auto& e : fs::directory_iterator(old, ec)) {
+    const fs::path n = e.path().filename();
+    const std::string t = n.generic_string();
+    if (n == fs::path(u::kInstalledName) || n == fs::path(rekit::kGameFolderMark) || n == fs::path(kRootMark) || n == fs::path(rekit::kFilesManifest) ||
+        n == fs::path(".DS_Store") || n == fs::path(kStagingMark) || (t.rfind("rekit-", 0) == 0 && n.extension() == ".txt"))
+      continue;
+    const bool media = n == fs::path("install") || n == fs::path("music") || n == fs::path("video");
+    if (!media && (has_list ? program.count(n) > 0 : fs::exists(folder / n, ec))) continue;
+    out.push_back(n);
+  }
+  return out;
+}
+
 // The unpacked folder put in place of the game's: the old one (the launcher's, by its record) moved aside, the new
 // one renamed in, the old removed last; a failure puts the old one back.
 bool put_in_place(const std::string& root, u::Game g, const fs::path& staged, std::string* error) {
@@ -264,6 +336,16 @@ bool put_in_place(const std::string& root, u::Game g, const fs::path& staged, st
   const bool had = fs::exists(fs::symlink_status(to, ec));
   if (had && (!fs::is_directory(fs::symlink_status(to, ec)) || !fs::exists(to / u::kInstalledName, ec)))
     return *error = to.string() + " is not a game the launcher installed: move it and try again", false;
+  // Its data (2026-11-28: install/, music/, what the game wrote there) copied into the new copy and checked before the
+  // old one goes; one that can't be, and nothing changes.
+  if (had)
+    for (const fs::path& n : data_of(to, staged)) {
+      std::string why;
+      if (fs::exists(fs::symlink_status(staged / n, ec)))
+        return *error = "the new copy holds " + n.string() + ", which the installed one keeps as its own: nothing was changed", false;
+      if (!copy_checked(to / n, staged / n, &why)) return *error = "its " + n.string() + " could not be carried over (" + why + "): nothing was changed", false;
+      std::printf("mw3: launcher: games: %s: %s carried into the new copy and checked\n", u::game_info(g).key, (to / n).string().c_str());
+    }
   if (had) {
     fs::rename(to, old, ec);
     if (ec) return *error = "the installed copy could not be moved aside (" + ec.message() + "): close the game and try again", false;
@@ -277,6 +359,125 @@ bool put_in_place(const std::string& root, u::Game g, const fs::path& staged, st
   }
   fs::remove(to / kStagingMark, ec);
   if (had) fs::remove_all(old, ec);  // a failure leaves a stale .old, cleared by the next install
+  return true;
+}
+
+// ---- A game's folder L (2026-11-28, re-setup-kit's family folder): the program directly in it ----
+// The new copy is unpacked into L/.rebuild-part; the old copy's entries go aside into L/.rebuild-old, the new ones come
+// in, the record last. Only renames inside L: what stays with the folder (the game's files, its media, the marks, an
+// older launcher's <key>/ until the new copy answers) never moves, and nothing beside L is written.
+constexpr const char* kPart = ".rebuild-part";
+constexpr const char* kAside = ".rebuild-old";
+constexpr const char* kGone = ".rebuild-gone";  // a removed copy on its way out: never put back
+constexpr const char* kOlder = ".rebuild-older";  // an older launcher's L/<key>, aside while the new copy goes in (its
+                                                  // program may share the key's name: mw3 on Linux)
+
+bool is_ours(const fs::path& dir, u::Game g) {  // the launcher's record for g
+  std::error_code ec;
+  u::InstalledGame rec;
+  return fs::is_regular_file(dir / u::kInstalledName, ec) && u::parse_installed(read_text(dir / u::kInstalledName), &rec) &&
+         rec.game == u::game_info(g).key;
+}
+bool marked_for(const fs::path& dir, u::Game g) {
+  return read_text(dir / rekit::kGameFolderMark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos;
+}
+bool stays_in_folder(const fs::path& name, u::Game g) {
+  (void)g;
+  for (const char* s : {"install", "music", "video", rekit::kGameFolderMark, kRootMark, kPart, kAside, kGone, kOlder, ".DS_Store"})
+    if (name == fs::path(s)) return true;
+  const std::string n = name.generic_string();
+  return n.rfind("rekit-", 0) == 0 && name.extension() == ".txt";
+}
+// The entries of the copy in L, its record first (so a swap stopped part way leaves L without one).
+std::vector<fs::path> copy_entries(const fs::path& dir, u::Game g) {
+  std::error_code ec;
+  std::vector<fs::path> out;
+  if (fs::exists(dir / u::kInstalledName, ec)) out.push_back(u::kInstalledName);
+  for (const auto& e : fs::directory_iterator(dir, ec))
+    if (const fs::path n = e.path().filename(); !stays_in_folder(n, g) && n != fs::path(u::kInstalledName) && n != fs::path(kStagingMark)) out.push_back(n);
+  return out;
+}
+
+// A swap a crash stopped, mended: with the record back in L the new copy is whole and the aside goes; without it, the
+// new entries come out and the old ones go back. A part left over is ours (its staging mark) and goes.
+void mend_folder(const fs::path& dir, u::Game g) {
+  std::error_code ec;
+  const fs::path aside = dir / kAside, part = dir / kPart;
+  if (fs::is_regular_file(aside / kStagingMark, ec)) {
+    if (!is_ours(dir, g)) {
+      for (const fs::path& n : copy_entries(dir, g)) fs::remove_all(dir / n, ec);
+      for (const fs::path& n : copy_entries(aside, g)) fs::rename(aside / n, dir / n, ec);
+      std::printf("mw3: launcher: games: %s: a stopped swap in %s put back as it was\n", u::game_info(g).key, dir.string().c_str());
+    }
+    fs::remove_all(aside, ec);
+  }
+  if (fs::is_regular_file(part / kStagingMark, ec)) fs::remove_all(part, ec);
+  if (fs::is_regular_file(dir / kGone / kStagingMark, ec)) fs::remove_all(dir / kGone, ec);
+}
+
+// An older launcher's copy in L/<key> (a 2.x INSTALL TO) put aside in L (.rebuild-older) before the new copy comes in:
+// still the copy in use (copy_dir) until the new one's record is in, then removed by finish_move.
+bool older_aside(const fs::path& dir, u::Game g, std::string* error) {
+  std::error_code ec;
+  const fs::path in = dir / u::game_info(g).key;
+  if (!is_ours(in, g) || is_ours(dir, g)) return true;
+  if (fs::exists(dir / kOlder, ec)) return *error = (dir / kOlder).string() + " is in the way", false;
+  fs::rename(in, dir / kOlder, ec);
+  if (ec) return *error = "the installed copy could not be moved aside (" + ec.message() + "): close the game and try again", false;
+  return true;
+}
+
+// The new copy (L/.rebuild-part, its record in it) put in place of the old one in L. On a failure, as it was.
+bool put_in_folder(const fs::path& dir, u::Game g, std::string* error) {
+  std::error_code ec;
+  const fs::path part = dir / kPart, aside = dir / kAside;
+  if (!older_aside(dir, g, error)) return false;
+  std::vector<fs::path> out, in;
+  auto undo = [&] {
+    std::error_code e;
+    for (const fs::path& n : in) fs::rename(dir / n, part / n, e);
+    for (const fs::path& n : out) fs::rename(aside / n, dir / n, e);
+    fs::remove_all(aside, e);
+  };
+  fs::remove_all(aside, ec);
+  fs::create_directories(aside, ec);
+  if (!write_text(aside / kStagingMark, "")) return *error = dir.string() + " could not be written to", false;
+  // What the old copy keeps as its own (2026-11-28: a file the game wrote there) stays where it is.
+  const std::vector<fs::path> keep = is_ours(dir, g) ? data_of(dir, part) : std::vector<fs::path>{};
+  for (const fs::path& n : keep)
+    if (!stays_in_folder(n, g) && fs::exists(fs::symlink_status(part / n, ec))) {
+      undo();
+      return *error = "the new copy holds " + n.string() + ", which the installed one keeps as its own: nothing was changed", false;
+    }
+  for (const fs::path& n : copy_entries(dir, g)) {  // the old copy aside, its record first
+    if (std::find(keep.begin(), keep.end(), n) != keep.end()) continue;
+    fs::rename(dir / n, aside / n, ec);
+    if (ec) {
+      const std::string why = ec.message();
+      undo();
+      return *error = "the installed copy could not be moved aside (" + why + "): close the game and try again", false;
+    }
+    out.push_back(n);
+  }
+  std::vector<fs::path> fresh = copy_entries(part, g);
+  if (!fresh.empty() && fresh.front() == fs::path(u::kInstalledName)) std::rotate(fresh.begin(), fresh.begin() + 1, fresh.end());  // its record last
+  for (const auto& e : fs::directory_iterator(part, ec))
+    if (stays_in_folder(e.path().filename(), g) && e.path().filename() != fs::path(kStagingMark)) {
+      undo();
+      return *error = "the new copy holds " + e.path().filename().string() + ", which stays with the game's folder (no release ships it)", false;
+    }
+  for (const fs::path& n : fresh) {
+    fs::rename(part / n, dir / n, ec);
+    if (ec) {
+      const std::string why = ec.message();
+      undo();
+      return *error = "the new copy could not be put in place (" + why + "); the installed one is kept", false;
+    }
+    in.push_back(n);
+  }
+  fs::remove_all(part, ec);
+  fs::rename(aside, dir / kGone, ec);  // the new copy whole (its record in): the old one never put back
+  fs::remove_all(ec ? aside : dir / kGone, ec);
   return true;
 }
 
@@ -421,9 +622,113 @@ std::string program_in(const std::string& dir, u::Game g) {
   return {};
 }
 
+std::string family_place(u::Game g, bool hidden, std::string* why) {
+  if (why) why->clear();
+  if (const char* d = std::getenv("MW3_GAMES_DIR")) return (fs::path(d) / game_folder_name(g)).string();
+  if (hidden) return {};
+  std::string w;
+  const std::string root = rekit::family_root(false, &w);
+  if (why) *why = w;
+  return root.empty() ? std::string() : (fs::path(root) / game_folder_name(g)).string();
+}
+
+void mend(const std::string& folder, u::Game g) {
+  std::error_code ec;
+  if (!folder.empty() && fs::is_directory(folder, ec) && marked_for(folder, g)) mend_folder(folder, g);
+}
+
+std::string copy_dir(const std::string& place, u::Game g) {
+  if (place.empty()) return {};
+  const fs::path p(place), old = p / u::game_info(g).key;
+  if (is_ours(p, g)) return place;
+  return is_ours(old, g) ? old.string() : is_ours(p / kOlder, g) ? (p / kOlder).string() : place;
+}
+
+bool can_place(const std::string& folder, u::Game g, std::string* why) {
+  std::error_code ec;
+  const fs::path dir(folder);
+  if (folder.empty()) return *why = "there is no folder for it", false;
+  const fs::file_status st = fs::symlink_status(dir, ec);
+  if (!fs::exists(st)) return true;
+  if (!fs::is_directory(st)) return *why = folder + " is a file, not a folder", false;
+  if (fs::is_empty(dir, ec)) return true;
+  if (fs::is_regular_file(dir / rekit::kGameFolderMark, ec) && !marked_for(dir, g)) return *why = folder + " is another game's folder", false;
+  if (!marked_for(dir, g)) return *why = folder + " holds files that are not this game's", false;
+  if (fs::exists(dir / u::kInstalledName, ec) && !is_ours(dir, g)) return *why = folder + " holds another game the launcher installed", false;
+  if (is_ours(dir, g)) return true;
+  bool unreadable = false;
+  if (fs::exists(dir / u::game_info(g).key, ec) && !is_ours(dir / u::game_info(g).key, g))
+    return *why = folder + " holds " + u::game_info(g).key + ", which is not the launcher's (a copy installed another way)", false;
+  const std::string other = rekit::first_stranger(folder, "", {"install", "music", "video", kPart, kAside, kOlder, u::game_info(g).key}, &unreadable);
+  if (unreadable) return *why = folder + " could not be read through", false;
+  if (!other.empty()) return *why = folder + " holds " + other + ", which is not the launcher's (a copy installed another way)", false;
+  return true;
+}
+
+void record_family_root(const std::string& folder, bool hidden) {
+  if (hidden || std::getenv("MW3_GAMES_DIR") || folder.empty() || !rekit::may_record_run(folder, false)) return;
+  const std::string root = fs::path(folder).parent_path().string();
+  rekit::FamilyRoot was;
+  if (rekit::read_family_root(&was) && was.root == root) return;
+  rekit::FamilyRoot r;
+  r.root = root, r.scope = "user", r.by = "launcher";
+  std::string why;
+  if (rekit::write_family_root(r, &why)) std::printf("mw3: launcher: games: the family folder recorded: %s\n", root.c_str());
+  else std::printf("mw3: launcher: games: the family folder could not be recorded: %s\n", why.c_str());
+}
+
+
+Moved finish_move(const std::string& folder, u::Game g, const std::string& old_in, const Repoint& repoint) {
+  Moved m;
+  std::error_code ec;
+  const fs::path to(folder);
+  fs::path from(old_in);
+  if (!is_ours(from, g) && from.parent_path() == to && is_ours(to / kOlder, g)) from = to / kOlder;  // put aside for the swap
+  const std::string old = from.string();
+  if (old_in.empty() || !is_ours(from, g)) return m.words = "no older copy of the launcher's to remove", m;
+  if (!is_ours(to, g)) return m.words = "the new copy is not in " + folder + ": the older one at " + old + " stays", m;
+  const std::string prog = program_in(folder, g), id = kit_id(g);
+  rekit::Status s;
+  std::string why;
+  if (!kit_status(prog, &s, {}, 20, &why)) return m.words = "the new copy did not answer its status (" + why + "): the older one at " + old + " stays", m;
+  if (!id.empty() ? s.game != id : s.game == "mech3" || s.game == "mech3-pm")
+    return m.words = "the new copy's status names " + s.game + ": the older one at " + old + " stays", m;
+  if (s.state != rekit::Status::kReady)
+    return m.words = "the new copy's files are " + rekit::state_name(s.state) + ": the older one at " + old + " stays", m;
+  // Its data carried into L first, each copied and checked; anything that can't be, and the older copy stays whole.
+  for (const fs::path& n : data_of(from, to)) {
+    const fs::path at = to / n;
+    if (fs::exists(fs::symlink_status(at, ec))) {
+      if (tree_hashes(at) == tree_hashes(from / n)) continue;  // carried already (a stopped earlier try)
+      return m.words = at.string() + " is there already and differs from the older copy's: the older copy at " + old + " stays, with its " +
+                       n.string(),
+             m;
+    }
+    if (!copy_checked(from / n, at, &why)) return m.words = "its " + n.string() + " could not be copied into " + folder + " (" + why + "): the older copy at " + old + " stays", m;
+    std::printf("mw3: launcher: games: %s: %s copied into %s and checked\n", u::game_info(g).key, (from / n).string().c_str(), folder.c_str());
+    m.carried.push_back(n.string());
+    if (n == fs::path("install")) m.install_from = (from / "install").string(), m.install_to = at.string();
+  }
+  if (!m.install_from.empty() && repoint) repoint(m.install_from, m.install_to);  // the game's install= follows, before the old goes
+  const fs::path aside = from.parent_path() / ("." + from.filename().string() + ".old");
+  std::string e;
+  if (!clear_ours(aside, u::kInstalledName, &e)) return m.words = e + ": the older copy at " + old + " stays", m;
+  fs::rename(from, aside, ec);
+  if (ec) return m.words = "the older copy at " + old + " could not be moved aside (" + ec.message() + ")", m;
+  fs::remove_all(aside, ec);  // a failure leaves .old, cleared by the next try
+  m.removed = true;
+  m.words = "the older copy at " + old + " removed (the new one in " + folder + " answered, its files ready" +
+            (m.carried.empty() ? std::string(")") : "; carried over and checked first: " + [&] {
+              std::string l;
+              for (const std::string& c : m.carried) l += (l.empty() ? "" : ", ") + c;
+              return l;
+            }() + ")");
+  return m;
+}
+
 bool installed(const std::string& root, u::Game g, u::InstalledGame* record, std::string* program) {
   if (root.empty()) return false;
-  const fs::path dir = fs::path(root) / u::game_info(g).key;
+  const fs::path dir = copy_dir(root, g);
   std::error_code ec;
   if (!fs::is_regular_file(dir / u::kInstalledName, ec)) return false;
   u::InstalledGame rec;
@@ -465,12 +770,18 @@ u::GameCheck check(u::Game g, const std::string& installed_tag) {
   return u::judge_game(g, installed_tag, answers, u::this_platform());
 }
 
-Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter) {
+Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter, bool folder) {
   Done d;
   d.game = g;
   const std::string name = u::game_info(g).name, version = u::game_version(r.tag);
   std::string error;
-  if (!own_root(root, &error)) return d.words = "Nothing was installed: " + error + ".", d;
+  if (folder) {  // the game's folder L (2026-11-28): its program directly in it
+    mend_folder(root, g);
+    if (!can_place(root, g, &error) || (!marked_for(root, g) && !claim_game_folder(root, g, &error)))
+      return d.words = "Nothing was installed: " + error + ".", d;
+  } else if (!own_root(root, &error)) {
+    return d.words = "Nothing was installed: " + error + ".", d;
+  }
   const u::Asset* file = u::game_asset(g, r, u::this_platform());
   if (!file) return d.words = "This release of " + name + " has no file for this computer.", d;
   std::error_code ec;
@@ -492,7 +803,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     default: return d.words = fetched_words(f, file->name), d;
   }
   const std::string got = f.sha256;
-  const fs::path staged = fs::path(root) / kIncoming;
+  const fs::path staged = fs::path(root) / (folder ? kPart : kIncoming);
   if (!clear_ours(staged, kStagingMark, &error)) return fs::remove(path, ec), d.words = "Nothing was installed: " + error + ".", d;
   if (progress) progress(0.85, "Installing " + name + " " + version);
   if (!unpack(path, staged, nullptr, &error)) {
@@ -509,14 +820,15 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     return d.words = file->name + " does not hold " + name + "'s program, so nothing was installed.", d;
   }
   make_runnable(inside);
+  list_package(staged);
   if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, r.tag, file->name, got, "github"})) ||
-      !put_in_place(root, g, staged, &error)) {
+      !(folder ? put_in_folder(root, g, &error) : put_in_place(root, g, staged, &error))) {
     std::string e2;
     clear_ours(staged, kStagingMark, &e2);
     return d.words = "Nothing was installed: " + error + ".", d;
   }
   d.ok = true, d.github = f.github;
-  d.program = program_in((fs::path(root) / u::game_info(g).key).string(), g);
+  d.program = program_in(copy_dir(root, g), g);
   d.words = name + " " + version + " is installed.";
   return d;
 }
@@ -543,7 +855,8 @@ FileCheck check_file(const std::string& file) {
   return c;
 }
 
-Done install_file(const std::string& root, const std::string& file, const std::string& sha256, const Progress& progress) {
+Done install_file(const std::string& root, const std::function<std::string(u::Game)>& folder_of, const std::string& file,
+                  const std::string& sha256, const Progress& progress) {
   Done d;
   std::string error;
   std::error_code ec;
@@ -573,11 +886,38 @@ Done install_file(const std::string& root, const std::string& file, const std::s
   make_runnable(prog);
   std::string tag = program_version(prog);
   if (tag.empty()) tag = "unknown";
-  if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, tag, name, sha256, "file"})) ||
-      !put_in_place(root, g, staged, &error))
+  list_package(staged);
+  if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, tag, name, sha256, "file"})))
     return fail("Nothing was installed: " + error + ".");
+  // Into the game's folder L (2026-11-28), its program directly in it; the games folder's <key> only for a copy of an
+  // older launcher's there while L can't take it.
+  const std::string folder = folder_of ? folder_of(g) : std::string();
+  std::string why;
+  const bool in_folder = !folder.empty() && (mend_folder(folder, g), can_place(folder, g, &why));
+  if (!folder.empty() && !in_folder) {
+    if (!installed(root, g, nullptr, nullptr)) return fail("Nothing was installed: " + why + ".");
+    std::printf("mw3: launcher: games: %s: %s, so the update stays in %s\n", u::game_info(g).key, why.c_str(), root.c_str());
+  }
+  if (in_folder) {
+    if (!marked_for(folder, g) && !claim_game_folder(folder, g, &error)) return fail("Nothing was installed: " + error + ".");
+    const fs::path part = fs::path(folder) / kPart;
+    fs::rename(staged, part, ec);  // one disk; else copied across
+    if (ec) {
+      const rekit::CopyResult c = rekit::copy_folder(staged.string(), part.string(), nullptr);
+      if (!c.ok) return fail("Nothing was installed: " + (c.no_space ? "there is not room for it in " + folder : c.error) + ".");
+    }
+    if (!put_in_folder(folder, g, &error)) {
+      std::string e2;
+      clear_ours(part, kStagingMark, &e2);
+      return fail("Nothing was installed: " + error + ".");
+    }
+  } else if (!put_in_place(root, g, staged, &error)) {
+    return fail("Nothing was installed: " + error + ".");
+  }
+  std::string e3;
+  clear_ours(staged, kStagingMark, &e3);  // copied across: the unpacked one goes
   d.ok = true;
-  d.program = program_in((fs::path(root) / u::game_info(g).key).string(), g);
+  d.program = program_in(in_folder ? folder : copy_dir(root, g), g);
   d.words = std::string(u::game_info(g).name) + (tag == "unknown" ? std::string() : " " + u::game_version(tag)) + " is installed from " + name + ".";
   return d;
 }
@@ -1104,14 +1444,55 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
   return out;
 }
 
+void drop_folder_if_bare(const std::string& folder) {
+  std::error_code ec;
+  const fs::path L(folder);
+  if (folder.empty() || !fs::is_regular_file(L / rekit::kGameFolderMark, ec)) return;
+  for (const auto& e : fs::directory_iterator(L, ec))
+    if (const fs::path n = e.path().filename(); n != fs::path(rekit::kGameFolderMark) && n != fs::path(kRootMark) && n != fs::path(".DS_Store")) return;
+  if (ec) return;
+  for (const char* m : {rekit::kGameFolderMark, kRootMark, ".DS_Store"}) fs::remove(L / m, ec);
+  fs::remove(L, ec);
+}
+
 bool uninstall(const std::string& root, u::Game g, std::string* error) {
   std::error_code ec;
+  if (!root.empty() && is_ours(root, g)) {  // the game's folder L (2026-11-28): the copy's own entries, nothing that stays
+    const fs::path L(root), aside = L / kAside;
+    mend_folder(L, g);
+    fs::remove_all(aside, ec);
+    fs::create_directories(aside, ec);
+    if (!write_text(aside / kStagingMark, "")) return *error = root + " could not be written to", false;
+    const std::vector<fs::path> keep = data_of(L, L);  // what the game wrote beside it (its file list says): kept
+    for (const fs::path& n : keep)
+      if (!stays_in_folder(n, g)) std::printf("mw3: launcher: games: %s: %s kept (not the program's)\n", u::game_info(g).key, (L / n).string().c_str());
+    for (const fs::path& n : copy_entries(L, g)) {  // its record first: a stop part way is mended as a removal
+      if (std::find(keep.begin(), keep.end(), n) != keep.end()) continue;
+      fs::rename(L / n, aside / n, ec);
+      if (ec) return *error = "it could not be removed (" + ec.message() + "): close the game and try again", false;
+    }
+    fs::rename(aside, L / kGone, ec);  // whole: a removal stopped from here on is never put back
+    fs::remove_all(ec ? aside : L / kGone, ec);
+    drop_folder_if_bare(root);
+    return true;
+  }
   const fs::path dir = fs::path(root) / u::game_info(g).key, old = fs::path(root) / ("." + std::string(u::game_info(g).key) + ".old");
   u::InstalledGame rec;
   if (root.empty() || !fs::is_regular_file(dir / u::kInstalledName, ec) || !u::parse_installed(read_text(dir / u::kInstalledName), &rec) ||
       rec.game != u::game_info(g).key)
     return *error = dir.string() + " is not a game the launcher installed", false;
   if (!clear_ours(old, u::kInstalledName, error)) return false;
+  // The player's files in it (2026-11-28: music rips, game files, what the game wrote; its file list says, else every
+  // install/, music/, video/ holding anything): kept, the folder with them, only the program going.
+  std::vector<fs::path> keep;
+  for (const fs::path& n : data_of(dir, dir))
+    if (!fs::is_directory(dir / n, ec) || !fs::is_empty(dir / n, ec)) keep.push_back(n);
+  if (!keep.empty()) {
+    for (const fs::path& n : copy_entries(dir, g))
+      if (std::find(keep.begin(), keep.end(), n) == keep.end()) fs::remove_all(dir / n, ec);  // its record first
+    for (const fs::path& n : keep) std::printf("mw3: launcher: games: %s: %s kept (not the program's)\n", u::game_info(g).key, (dir / n).string().c_str());
+    return true;
+  }
   fs::rename(dir, old, ec);  // aside first: a running game keeps its folder whole
   if (ec) return *error = "it could not be removed (" + ec.message() + "): close the game and try again", false;
   fs::remove_all(old, ec);  // a failure leaves .old, cleared by the next install or uninstall

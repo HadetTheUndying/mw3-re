@@ -676,7 +676,21 @@ class Launcher {
   // keeping pilots, saves, settings and mods. mw3.cfg's games_<key>=; empty: the games folder (program) and the
   // user folder (game files), as before.
   std::string games_place_[upgrades::update::kMaxGames];
-  std::string game_root(int i) const { return games_place_[i].empty() ? games_root_ : games_place_[i]; }
+  // The game's folder L in the family folder (2026-11-28, sdl_games::family_place): where a new copy goes; `why` its
+  // fallback (shown on INSTALL TO). An older launcher's copy in games_root_/<key> is used and updated there only while
+  // L can't take it, and moved into L at its next UPDATE.
+  std::string family_[upgrades::update::kMaxGames], family_why_[upgrades::update::kMaxGames];
+  // Where the launcher's copy of game i is: its picked folder, else L when the copy is there, else the games folder
+  // when an older launcher's is, else L.
+  std::string game_root(int i) const {
+    const upgrades::update::Game g = upgrades::update::game_at(i);
+    if (!games_place_[i].empty()) return games_place_[i];
+    if (family_[i].empty() || sdlfe::games::installed(family_[i], g, nullptr, nullptr)) return family_[i].empty() ? games_root_ : family_[i];
+    return sdlfe::games::installed(games_root_, g, nullptr, nullptr) ? games_root_ : family_[i];
+  }
+  std::string new_place(int i) const { return games_place_[i].empty() ? family_[i] : games_place_[i]; }  // where an install goes
+  void finish_move(int i, const sdlfe::games::Moved& m);
+  sdlfe::games::Repoint repoint(int i);
   int place_game_ = -1;   // the card whose INSTALL asked where (confirm 7)
   std::string place_;     // that INSTALL's folder: the game's, the picked one, or "" for the games folder
   std::string files_into_;  // "Use these game files?"'s folder (CHANGE FOLDER); "" the user folder
@@ -975,6 +989,11 @@ void Launcher::resolve_games() {
     return;
   }
   games_root_ = sdlfe::games::root_moved(sdlfe::games::root(o_.hidden), (fs::path(o_.write_dir) / "mw3.cfg").string());
+  for (int i = 0; i < upgrades::update::game_count(); ++i)
+    family_[i] = sdlfe::games::family_place(upgrades::update::game_at(i), o_.hidden, &family_why_[i]);
+  if (!family_[0].empty())
+    std::printf("mw3: launcher: games: the family folder: %s%s\n", fs::path(family_[0]).parent_path().string().c_str(),
+                family_why_[0].empty() ? "" : (" (" + family_why_[0] + ")").c_str());
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     beside_[i] = !game_bin(i).empty();
     resolve_game(i, false);
@@ -987,7 +1006,16 @@ void Launcher::resolve_game(int i, bool refresh) {
   const upgrades::update::Game g = upgrades::update::game_at(i);
   if (refresh) original_state_changed(i);  // installed, updated, linked: its original files looked at again (auto_original)
   std::string prog;
+  if (!refresh) sdlfe::games::mend(new_place(i), g);  // a swap a stop left part way (2026-11-28)
   has_installed_[i] = sdlfe::games::installed(game_root(i), g, &installed_[i], &prog);
+  // A move into L a stop left half done (2026-11-28): the copy in L, an older launcher's copy still beside it.
+  if (const std::string at = has_installed_[i] ? sdlfe::games::copy_dir(game_root(i), g) : std::string(); !at.empty() && at == new_place(i)) {
+    const std::string in_l = (fs::path(at) / upgrades::update::game_info(g).key).string();
+    const std::string older = sdlfe::games::installed(in_l, g, nullptr, nullptr) ? in_l
+                              : games_place_[i].empty() && sdlfe::games::copy_dir(games_root_, g) != games_root_ ? sdlfe::games::copy_dir(games_root_, g)
+                                                                                                       : std::string();
+    if (!older.empty()) finish_move(i, sdlfe::games::finish_move(at, g, older, repoint(i)));
+  }
   if (!beside_[i]) find_link(i);
   // The launcher's copy or the linked one, whichever is newer (the launcher's on a tie): an UPDATE of a linked
   // copy goes into the launcher's folder and so takes over from it.
@@ -1282,7 +1310,7 @@ std::string Launcher::own_files(int i) {
   const std::string dir = i == 0 ? (install_.ok ? install_.dir : std::string()) : pm_dir_;
   if (dir.empty() || !fs::is_regular_file(fs::path(dir) / "mw3-install.txt", ec)) return {};
   const fs::path at = fs::weakly_canonical(dir, ec);
-  for (const std::string& base : {games_place_[i], i == 0 ? o_.write_dir : pm_wd()})
+  for (const std::string& base : {games_place_[i], family_[i], i == 0 ? o_.write_dir : pm_wd()})  // L's install/ (2026-11-28)
     if (!base.empty() && fs::weakly_canonical(fs::path(base) / "install", ec) == at) return at.string();
   return {};
 }
@@ -1316,6 +1344,7 @@ void Launcher::uninstall_go(bool files) {
       fs::rename(fdir, old, ec);
       if (!ec) fs::remove_all(old, ec);
       if (ec) return res.summary = "The game was removed; its game files could not be (" + ec.message() + "): " + fdir, res;
+      sdlfe::games::drop_folder_if_bare(fs::path(fdir).parent_path().string());  // L with nothing left in it (2026-11-28)
     }
     res.ok = true;
     res.summary = name + (fdir.empty() ? " was uninstalled." : " was uninstalled, with its game files.") + " Your pilots, saves, settings and mods are kept.";
@@ -1852,7 +1881,23 @@ void Launcher::install_game_now(int i) {
   const Release r = checks_[i].release;
   count_from_ = update && !asks ? tag_of(i) : std::string(), count_to_ = update && !asks ? r.tag : std::string();  // an install counts nothing
   if (std::string& was = seen(game_info(g).key); update && was.empty() && !tag_of(i).empty()) was = tag_of(i), write_seen();  // WHAT'S NEW lands after it
-  const std::string root = place_game_ == i ? (place_.empty() ? games_root_ : place_) : game_root(i);
+  // Into the game's folder L (2026-11-28): the picked one, else the family folder's. An older launcher's copy elsewhere
+  // (<games>/<key>, <L>/<key>) is updated where it is only while L can't take the new one; else it goes once the new
+  // copy in L answers (finish_move).
+  std::string root = place_game_ == i ? (place_.empty() ? family_[i] : place_) : new_place(i), why, older;
+  bool folder = !root.empty();
+  if (has_installed_[i] && !asks) {
+    if (const std::string at = sdlfe::games::copy_dir(game_root(i), g); at != root) {
+      if (folder && sdlfe::games::can_place(root, g, &why)) {
+        older = at;
+        std::printf("mw3: launcher: games: %s: the update goes into %s; the copy at %s then goes\n", game_info(g).key, root.c_str(), at.c_str());
+      } else {
+        std::printf("mw3: launcher: games: %s: %s, so the update stays in %s\n", game_info(g).key, folder ? why.c_str() : "no game's folder", at.c_str());
+        root = game_root(i), folder = sdlfe::games::copy_dir(root, g) == root;
+      }
+    }
+  }
+  if (root.empty()) root = games_root_, folder = false;
   work_game_ = i;
   std::string title = std::string(update ? "UPDATING " : "DOWNLOADING ") + game_info(g).name;
   for (char& ch : title) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
@@ -1866,11 +1911,12 @@ void Launcher::install_game_now(int i) {
   const std::string bin = asks ? game_bin(i) : std::string();
   const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
   if (asks) std::printf("mw3: launcher: games: %s: the linked copy updates itself (its status serves --update)\n", game_info(g).key);
-  work_->start(title, [done, g, r, root, w, asks, bin, more](const own::ProgressFn& f) {
+  work_->start(title, [done, g, r, root, w, asks, bin, more, folder, older, point = repoint(i)](const own::ProgressFn& f) {
     const sdlfe::games::Meter m = w->meter();
     const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
     *done = asks ? sdlfe::games::ask_update(bin, g, r.tag, more, progress, update_wait_seconds())
-                 : sdlfe::games::install_release(root, g, r, progress, &m);
+                 : sdlfe::games::install_release(root, g, r, progress, &m, folder);
+    if (done->ok && !older.empty()) done->moved = sdlfe::games::finish_move(root, g, older, point);
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
     return res;
@@ -1885,13 +1931,31 @@ void Launcher::install_file_go() {
   work_->kind = Work::kGameInstall;
   auto done = game_done_ = std::make_shared<sdlfe::games::Done>();
   const std::string root = games_root_, file = install_file_, sha = file_check_ ? file_check_->sha256 : std::string();
-  work_->start("INSTALLING FROM A FILE", [done, root, file, sha](const own::ProgressFn& f) {
-    *done = sdlfe::games::install_file(root, file, sha, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); });
+  std::vector<std::string> folders(std::begin(family_), std::end(family_));  // each game's L: the file says which game
+  work_->start("INSTALLING FROM A FILE", [done, root, file, sha, folders](const own::ProgressFn& f) {
+    const auto folder_of = [&](upgrades::update::Game g) { return folders[static_cast<size_t>(g)]; };
+    *done = sdlfe::games::install_file(root, folder_of, file, sha, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); });
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
     return res;
   });
   screen_ = kWorking, layout();
+}
+
+// An older copy's move into L done or not (finish_move): said in the log; its game files moved, the game's install=
+// (and the launcher's pm_install=) follow them.
+void Launcher::finish_move(int i, const sdlfe::games::Moved& m) {
+  std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, m.words.c_str());
+}
+
+// The game's install= (MechWarrior 3's and Pirate's Moon's mw3.cfg, the launcher's pm_install=) following its game
+// files carried into L, before the older copy goes.
+sdlfe::games::Repoint Launcher::repoint(int i) {
+  std::vector<std::string> cfgs = {(fs::path(o_.write_dir) / "mw3.cfg").string()};
+  if (i == 1 && !pm_wd().empty()) cfgs.push_back((fs::path(pm_wd()) / "mw3.cfg").string());
+  return [cfgs](const std::string& from, const std::string& to) {
+    for (const std::string& c : cfgs) rekit::data_folder::retarget_config(c, {{from, to}});
+  };
 }
 
 // An installed game in use at once: its program, version and card.
@@ -1909,6 +1973,13 @@ void Launcher::game_installed(const sdlfe::games::Done& d) {
   std::string prog;
   has_installed_[i] = sdlfe::games::installed(game_root(i), d.game, &installed_[i], &prog);
   if (has_installed_[i]) catalog::keep(o_.write_dir, game_info(d.game).key);  // its entry kept should a catalog drop it
+  if (!d.moved.words.empty()) finish_move(i, d.moved);
+  if (has_installed_[i] && sdlfe::games::copy_dir(game_root(i), d.game) == game_root(i)) {  // in its folder L (2026-11-28)
+    sdlfe::games::record_family_root(game_root(i), o_.hidden);
+    if (work_game_ < 0)  // from a file: an older launcher's copy in the games folder goes as an UPDATE's would
+      if (const std::string older = sdlfe::games::copy_dir(games_root_, d.game); games_place_[i].empty() && older != games_root_)
+        finish_move(i, sdlfe::games::finish_move(game_root(i), d.game, older, repoint(i)));
+  }
   if (beside_[i]) {
     status_ += " This package's own copy beside the launcher is still the one PLAY starts.";
   } else if (has_installed_[i]) {
@@ -3705,7 +3776,12 @@ UiModel Launcher::model() {
         m.title = "DOWNLOAD " + upper(upgrades::update::game_info(upgrades::update::game_at(place_game_)).name) + " " +
                   upgrades::update::game_version(checks_[place_game_].release.tag) + "?";
         m.words = "The game and its game files go into this folder. Your pilots, saves, settings and mods stay in your user folder.";
-        m.path = text_.fit(place_.empty() ? (fs::path(games_root_) / upgrades::update::game_info(upgrades::update::game_at(place_game_)).key).make_preferred().string() : place_, 14, 440, 3);
+        if (place_.empty() && !family_why_[place_game_].empty()) {  // the family folder's fallback (2026-11-28), said where it shows
+          std::string why = family_why_[place_game_];
+          why[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why[0])));
+          m.words += " " + why + ".";
+        }
+        m.path = text_.fit(fs::path(place_.empty() ? family_[place_game_] : place_).make_preferred().string(), 14, 440, 3);
       } else if (confirm_go_ == 9 && needs_game_ >= 0) {
         m.title = "DOWNLOAD " + upper(upgrades::update::catalog_game(upgrades::update::game_at(needs_game_)).name) + "?";
         m.variant = "ask titled";  // its question under the title
