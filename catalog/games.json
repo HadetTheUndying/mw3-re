@@ -92,7 +92,6 @@
       "description": "The 1988 game, rebuilt. Bring your own copy: DOS 1.03 or Amiga 2.3.",
       "repo": "inception-re", "report": "https://github.com/telltaleatheist/inception-re/issues", "tag_prefix": "chi-v", "program": "chi",
       "assets": {"windows": "CHI-Rebuild-{tag}-win64.zip", "mac": "CHI-Rebuild-{tag}-mac.dmg", "linux": "CHI-Rebuild-{tag}-x86_64.AppImage"},
-      "files": {"windows": "Inception-v{version}-win64.zip", "windows_setup": "Inception-Setup-v{version}.exe", "mac": "Inception-v{version}-mac.dmg", "linux": "Inception-v{version}-x86_64.AppImage"},
       "badge": "badge_inception.png", "badge_sha256": "14ee9f96db1d36a6a2be7b730ba1741a50af65c2f517eacc04bfccb3c136a582", "needs": [], "min_launcher": "1.5.2",
       "original": [
         {"url": "https://reverse-engineered.com/launcher/originals/BattleTech-The-Crescent-Hawks-Inception_DOS_EN.zip",
@@ -115,7 +114,6 @@
       "description": "The 1990 game, rebuilt. Built on Elthial's SDL port. Bring your own DOS copy.",
       "repo": "revenge-re", "report": "https://github.com/telltaleatheist/revenge-re/issues", "tag_prefix": "chr-v", "program": "chr",
       "assets": {"windows": "CHR-Rebuild-{tag}-win64.zip", "mac": "CHR-Rebuild-{tag}-mac.dmg", "linux": "CHR-Rebuild-{tag}-x86_64.AppImage"},
-      "files": {"windows": "Revenge-v{version}-win64.zip", "windows_setup": "Revenge-Setup-v{version}.exe", "mac": "Revenge-v{version}-mac.dmg", "linux": "Revenge-v{version}-x86_64.AppImage"},
       "badge": "badge_revenge.png", "badge_sha256": "90ba6785c31bbc4fd7075011ad23b311c9309cbaf6db8117cfbd805ff56a90ca", "needs": [], "min_launcher": "1.6.0",
       "original": [
         {"url": "https://archive.org/download/msdos_BattleTech_-_The_Crescent_Hawks_Revenge_1990/BattleTech_-_The_Crescent_Hawks_Revenge_1990.zip",
