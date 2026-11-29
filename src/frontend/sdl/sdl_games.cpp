@@ -488,14 +488,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
   switch (f.why) {
     case Fetched::kOk: break;
     case Fetched::kCancelled: d.cancelled = true; return d.words = "The download was canceled. Nothing was installed.", d;
-    case Fetched::kNoSums:
-      return d.words = "This release of " + name + " has no SHA256SUMS to check the download against, so nothing was downloaded.", d;
-    case Fetched::kSumsFailed: return d.words = "Could not download the release's SHA256SUMS: " + f.error + ".", d;
-    case Fetched::kNoLine: return d.words = "The release's SHA256SUMS has no line for " + file->name + ", so nothing was downloaded.", d;
-    case Fetched::kStopped: return d.words = "The download stopped: " + f.error + ". Nothing was installed.", d;
-    case Fetched::kMismatch:
-      return d.words = "The download did not match its checksum, so nothing was installed. Try again; if it happens again, tell us.", d;
-    case Fetched::kUnsigned: return d.words = "The release's SHA256SUMS could not be trusted (" + f.error + "), so nothing was downloaded.", d;
+    default: return d.words = fetched_words(f, file->name), d;
   }
   const std::string got = f.sha256;
   const fs::path staged = fs::path(root) / kIncoming;
@@ -534,17 +527,18 @@ FileCheck check_file(const std::string& file) {
   const fs::path sums = fs::path(file).parent_path() / "SHA256SUMS";
   const std::string name = fs::path(file).filename().string();
   if (!fs::is_regular_file(sums, ec)) {
-    c.words = "There is no SHA256SUMS beside " + name + ", so it can't be checked.";
+    c.words = "It can't be checked: put the release's SHA256SUMS file beside it.";  // the file the player must add, named
     return c;
   }
   const std::string want = u::sums_line(read_text(sums), name);
   if (want.empty()) {
-    c.words = "The SHA256SUMS beside " + name + " has no line for it, so it can't be checked.";
+    c.words = "It is not a file of this release, so it can't be checked.";
     return c;
   }
   c.kind = want == c.sha256 ? FileCheck::kMatches : FileCheck::kMismatch;
-  c.words = c.kind == FileCheck::kMatches ? name + " matches its SHA256SUMS."
-                                          : name + " does not match its SHA256SUMS: it is damaged or not the file it says. Nothing was installed.";
+  std::printf("mw3: launcher: games: %s %s its SHA256SUMS line (%s)\n", name.c_str(), want == c.sha256 ? "matches" : "does not match", c.sha256.c_str());
+  c.words = c.kind == FileCheck::kMatches ? name + " checked: it is the release's file."
+                                          : "That file arrived damaged, or is not this release's file. Nothing was installed.";
   return c;
 }
 
@@ -706,7 +700,8 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
   SDL_DestroyProcess(p);
   if (answered) return true;
   out->cancelled = stopping;
-  out->summary = stopping ? "Stopped." : timed_out ? "Its setup did not answer." : "Its setup ended without an answer (" + std::to_string(code) + "): see its log.";
+  if (!stopping && !timed_out) std::printf("mw3: launcher: games: %s ended without an answer, exit %d (0x%08x)\n", bin.c_str(), code, static_cast<unsigned>(code));
+  out->summary = stopping ? "Stopped." : timed_out ? "Its setup did not answer." : "Its setup " + exit_words(code) + "; see mw3launcher.log.";
   return false;
 }
 
@@ -815,7 +810,7 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
     for (const auto& e : fs::directory_iterator(dir, ec)) left += e.path().filename() != kOriginalMark;
     if (left == 0) fs::remove(dir / kOriginalMark, ec), fs::remove(dir, ec);
   };
-  if (got.empty()) return tidy(), d.words = why.empty() ? "no source answered" : why, d;
+  if (got.empty()) return tidy(), d.words = failure_words(why), d;  // the details: logged above
   const auto step = [&](double from, double span) {
     return [&progress, from, span](const rekit::SetupMessage& m) { return !progress || progress(from + span * m.fraction, m.stage); };
   };

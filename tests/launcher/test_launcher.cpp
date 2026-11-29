@@ -349,7 +349,7 @@ TEST(launcher_messages_cut_to_their_lines) {
     EXPECT(w.size() >= 4);
     for (const std::string& l : w) EXPECT(chars(l) <= 30);
   }
-  const std::string msg = "MechWarrior 1 Remake: Its setup ended without an answer (-1073741819): see its log, " + path;
+  const std::string msg = "MechWarrior 1 Remake: Its setup stopped unexpectedly; see its log, " + path;
   for (int lines : {1, 2, 3}) {
     const std::string c = sdlfe::clip_lines(msg, lines, 40, chars, &cut);
     const std::vector<std::string> w = sdlfe::wrap_lines(c, 40, chars);
@@ -368,7 +368,7 @@ TEST(sdl_program_launcher_messages_stay_in_their_area) {
   std::filesystem::remove_all(dir, ec), std::filesystem::create_directories(dir + "/games", ec);
   setenv("MW3_GAMES_DIR", (dir + "/games").c_str(), 1);
   const std::string path = "C:\\Users\\Christopher-Alexander\\AppData\\Local\\Programs\\BattleTech\\MechWarrior 1 Remake\\mw1\\logs\\mechwarrior-setup-2026-11-28.log";
-  const std::string status = "MechWarrior 1 Remake: Its setup ended without an answer (-1073741819): see its log, " + path + " " + path;
+  const std::string status = "MechWarrior 1 Remake: Its setup stopped unexpectedly; see its log, " + path + " " + path;
   setenv("MW3_LAUNCHER_SHOT_STATUS", status.c_str(), 1);
   struct Room {
     const char* screen;
@@ -748,7 +748,7 @@ TEST(sdl_program_launcher_says_why_mw3_failed_at_its_start) {
   }
   EXPECT(fresh.exited && has(fresh.log, "status line: MechWarrior 3 stopped at its start: mw3: The game files in X are not MechWarrior 3 1.2 (zbd/mechlib.zbd is missing).\n"));
   EXPECT(has(fresh.log, "MechWarrior 3 failed ") && has(fresh.log, "its game files offered") && has(fresh.log, "screen find: FIND THE GAME"));
-  EXPECT(stale.exited && has(stale.log, "status line: MechWarrior 3 closed with an error (1): see mw3.log.\n"));
+  EXPECT(stale.exited && has(stale.log, "status line: MechWarrior 3 closed with an error: see mw3.log.\n") && has(stale.log, "exited (1)"));
   EXPECT(!has(stale.log, "an earlier run's") && has(stale.log, "its game files offered"));
   EXPECT(late.exited && has(late.log, "the game's first frame") && !has(late.log, "status line:") && !has(late.log, "files offered"));
 }
@@ -885,7 +885,7 @@ TEST(sdl_games_check_file_reads_its_sums) {
   const std::string file = dir + "/Game-x.zip", abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   std::ofstream(file, std::ios::binary) << "abc";
   const FC none = sdlfe::games::check_file(file);
-  EXPECT(none.kind == FC::kNoSums && none.sha256 == abc && none.words.find("no SHA256SUMS") != std::string::npos);
+  EXPECT(none.kind == FC::kNoSums && none.sha256 == abc && none.words == "It can't be checked: put the release's SHA256SUMS file beside it.");
   std::ofstream(dir + "/SHA256SUMS") << abc << "  Game-x.zip\n";
   const FC ok = sdlfe::games::check_file(file);
   EXPECT(ok.kind == FC::kMatches && ok.sha256 == abc);
@@ -1986,7 +1986,7 @@ TEST(sdl_program_launcher_gets_a_games_original_files) {
       EXPECT(handed_it ? handed == good && has(asked, ("--setup --look " + dir + "/tmp/MW3-Rebuild-originals/BT disc.zip").c_str())
                        : !has(asked, "--setup --install"));
       if (c.set_up) EXPECT(has(log, "BattleTech is set up."));
-      else EXPECT(has(log, "BattleTech Rebuild is installed. Its original game files could not be fetched ("));
+      else EXPECT(has(log, "BattleTech Rebuild is installed. Its original game files could not be fetched: "));
     }
     EXPECT(!fs::exists(dir + "/played", ec));  // DOWNLOAD never starts the game
   }
@@ -3110,14 +3110,14 @@ TEST(sdl_update_download_and_its_check) {
   // A wrong sum: removed.
   sums(std::string(64, 'f') + "  " + ours + "\n");
   d = sdlfe::download_update(r, to, nullptr);
-  EXPECT(!d.ok && d.words.find("did not match its checksum") != std::string::npos && leftovers() == 0);
+  EXPECT(!d.ok && d.words.find("arrived damaged") != std::string::npos && leftovers() == 0);
   // SHA256SUMS without its line; no SHA256SUMS on the release; no package for this platform.
   sums(sum + "  other.dmg\n");
   d = sdlfe::download_update(r, to, nullptr);
-  EXPECT(!d.ok && d.words.find("has no line for " + ours) != std::string::npos && leftovers() == 0);
+  EXPECT(!d.ok && d.words.find("can't be checked") != std::string::npos && leftovers() == 0);
   u::Release no_sums = r;
   no_sums.assets.pop_back();
-  EXPECT(sdlfe::download_update(no_sums, to, nullptr).words.find("no SHA256SUMS") != std::string::npos);
+  EXPECT(sdlfe::download_update(no_sums, to, nullptr).words == "This release can't be checked, so nothing was downloaded. Try again later.");
   u::Release no_package = r;
   no_package.assets.erase(no_package.assets.begin() + 1);
   EXPECT(sdlfe::download_update(no_package, to, nullptr).words.rfind("This release has no ", 0) == 0);
@@ -3130,7 +3130,7 @@ TEST(sdl_update_download_and_its_check) {
   fs::remove(dir / "release" / ours, ec);
   d = sdlfe::download_update(r, to, nullptr);
   std::printf("  gone: %s\n", d.words.c_str());
-  EXPECT(!d.ok && d.words.rfind("The download stopped: ", 0) == 0 && leftovers() == 0);
+  EXPECT(!d.ok && !d.detail.empty() && d.words.find("Nothing was installed.") != std::string::npos && d.words.find(d.detail) == std::string::npos && leftovers() == 0);
   unsetenv("MW3_UPDATE_API");
   fs::remove_all(dir, ec);
 }
@@ -3253,15 +3253,15 @@ TEST(sdl_update_download_takes_signed_sums) {
   std::printf("  signed, untrusted home: %s\n", d.ok ? "downloaded" : d.words.c_str());
   EXPECT(d.ok && rekit::sha256_file_hex(d.path) == sum);
   d = get(false, false);
-  std::printf("  unsigned, untrusted home: %s\n", d.words.c_str());
-  EXPECT(!d.ok && d.words == "The release's SHA256SUMS could not be trusted (its SHA256SUMS is not signed), so nothing was downloaded." &&
+  std::printf("  unsigned, untrusted home: %s (%s)\n", d.words.c_str(), d.detail.c_str());
+  EXPECT(!d.ok && d.words == "This release can't be checked, so nothing was downloaded. Try again later." && d.detail == "its SHA256SUMS is not signed" &&
          !fs::exists(fs::path(to) / ours));
   d = get(true, false);
   EXPECT(d.ok);
   sign_fixture((dir / "SHA256SUMS").string(), {9});
   d = get(false, true);
   std::printf("  another key's, untrusted home: %s\n", d.words.c_str());
-  EXPECT(!d.ok && d.words.find("its SHA256SUMS.sig does not check against the launcher's keys") != std::string::npos && !fs::exists(fs::path(to) / ours));
+  EXPECT(!d.ok && d.detail.find("its SHA256SUMS.sig does not check against the launcher's keys") != std::string::npos && !fs::exists(fs::path(to) / ours));
   EXPECT(get(true, true).ok);  // GitHub's: its unsigned sums taken whatever the .sig
   // Another home's signed sums vouch for GitHub's file when GitHub has none; unsigned ones from it do not.
   sign_fixture((dir / "SHA256SUMS").string(), {1});
@@ -3337,17 +3337,17 @@ TEST(sdl_update_download_falls_back_to_the_backup) {
   fs::remove(dir / "gh" / "SHA256SUMS", ec), put("bk", "SHA256SUMS", sum + "  other.dmg\n");
   d = sdlfe::download_update(r, to, nullptr);
   std::printf("  no line: %s\n", d.words.c_str());
-  EXPECT(!d.ok && d.words.rfind("Could not download the release's SHA256SUMS: ", 0) == 0 && !fs::exists(fs::path(to) / ours));
+  EXPECT(!d.ok && d.words.rfind("It can't be downloaded right now (check the internet connection)", 0) == 0 && !fs::exists(fs::path(to) / ours));
   // Neither home lists a SHA256SUMS: nothing downloaded.
   u::Release no_sums = r;
   no_sums.assets.pop_back(), no_sums.other_homes[0].pop_back();
   d = sdlfe::download_update(no_sums, to, nullptr);
-  EXPECT(!d.ok && d.words.find("no SHA256SUMS") != std::string::npos && !fs::exists(fs::path(to) / ours));
+  EXPECT(!d.ok && d.words.find("can't be checked") != std::string::npos && !fs::exists(fs::path(to) / ours));
   // Both files gone: GitHub's reason.
   lay();
   fs::remove(dir / "gh" / ours, ec), fs::remove(dir / "bk" / ours, ec);
   d = sdlfe::download_update(r, to, nullptr);
-  EXPECT(!d.ok && d.words.rfind("The download stopped: ", 0) == 0 && !fs::exists(fs::path(to) / ours));
+  EXPECT(!d.ok && !d.detail.empty() && d.words.find("Nothing was installed.") != std::string::npos && d.words.find(d.detail) == std::string::npos && !fs::exists(fs::path(to) / ours));
   // Cancelled on GitHub's: the backup is not tried.
   lay();
   int calls = 0;

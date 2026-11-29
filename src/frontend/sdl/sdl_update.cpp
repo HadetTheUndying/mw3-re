@@ -304,6 +304,41 @@ std::string host_of(const std::string& url) {
 }
 }  // namespace
 
+std::string fetched_words(const Fetched& f, const std::string& name) {
+  static const char* const kWhy[] = {"ok", "canceled", "no SHA256SUMS", "SHA256SUMS not fetched", "no SHA256SUMS line",
+                                     "stopped", "does not match its SHA256SUMS line", "SHA256SUMS not trusted"};
+  std::printf("mw3: launcher: download of %s: %s%s%s\n", name.c_str(), kWhy[f.why], f.error.empty() ? "" : ": ", f.error.c_str());
+  switch (f.why) {
+    case Fetched::kCancelled: return "The download was canceled. Nothing was installed.";
+    case Fetched::kMismatch: return "The download arrived damaged, so nothing was installed. Try again.";
+    case Fetched::kSumsFailed: return "It can't be downloaded right now (check the internet connection). Nothing was installed.";
+    case Fetched::kStopped: return failure_words(f.error) + ". Nothing was installed.";
+    default: return "This release can't be checked, so nothing was downloaded. Try again later.";
+  }
+}
+
+std::string failure_words(const std::string& detail) {
+  std::string d;
+  for (char c : detail) d += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  auto has = [&](const char* w) { return d.find(w) != std::string::npos; };
+  if (has("sha") || has("match") || has("bytes, not") || has("damaged") || has("checksum")) return "The file arrived damaged";
+  if (has("space") || has("disk full") || has("enospc")) return "There is no room for it on the disk";
+  if (has("permission") || has("denied") || has("read-only")) return "Its folder can't be written";
+  if (has("cancel")) return "It was canceled";
+  return "It can't be downloaded right now (check the internet connection)";
+}
+
+std::string exit_words(int code) {
+  if (code > 0 && code < 256) return "closed with an error";  // its own exit(N): what it said is in its log
+  switch (static_cast<unsigned>(code)) {
+    case 0xC0000135u:  // a DLL not found
+    case 0xC000007Bu:  // not a program for this computer (a 32-bit DLL)
+      return "is missing a file it needs; reinstalling it may help";
+    default:  // 0xC0000005 (a crash), 0xC0000409, 0xC00000FD, a signal: the same to a player
+      return "stopped unexpectedly";
+  }
+}
+
 Fetched download_checked(const upgrades::update::Release& r, const std::string& name, const std::string& path,
                          const DownloadFn& progress, bool allow_file, const char* log) {
   namespace u = upgrades::update;
@@ -429,14 +464,10 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
       d.words = "Downloaded and checked: " + package->name + ".";
       break;
     case Fetched::kCancelled: d.cancelled = true, d.words = "The download was canceled. Nothing was installed."; break;
-    case Fetched::kNoSums: d.words = "This release has no SHA256SUMS to check the download against, so nothing was downloaded."; break;
-    case Fetched::kSumsFailed: d.words = "Could not download the release's SHA256SUMS: " + f.error + "."; break;
-    case Fetched::kNoLine: d.words = "The release's SHA256SUMS has no line for " + package->name + ", so nothing was downloaded."; break;
-    case Fetched::kStopped: d.words = "The download stopped: " + f.error + ". Nothing was installed."; break;
     case Fetched::kMismatch:
-      d.words = "The download did not match its checksum, so nothing was installed. Try again; if it happens again, download it from the release's page.";
+      d.words = "The download arrived damaged, so nothing was installed. Try again; if it happens again, download it from the release's page.";
       break;
-    case Fetched::kUnsigned: d.words = "The release's SHA256SUMS could not be trusted (" + f.error + "), so nothing was downloaded."; break;
+    default: d.words = fetched_words(f, package->name), d.detail = f.error; break;
   }
   return d;
 }

@@ -82,12 +82,18 @@ struct Fetched {
 Fetched download_checked(const upgrades::update::Release& r, const std::string& name, const std::string& path,
                          const DownloadFn& progress, bool allow_file, const char* log);
 
+// Player's words (2026-11-28, the lead: no host, timing, checksum name or exit code in what a player reads; they go to
+// the log): a failed fetch's (`name` the file, for the log), any failure's details, a program's exit code.
+std::string fetched_words(const Fetched& f, const std::string& name);
+std::string failure_words(const std::string& detail);
+std::string exit_words(int code);
+
 // Sitting 3: the release's package for this platform and its SHA256SUMS into `dir`, the package checked against its
 // line (download_checked: GitHub first, git.owenmorgan.com when it fails). `path` the checked file; on any failure
 // nothing is left in `dir` and `words` say why in plain words.
 struct Downloaded {
   bool ok = false, cancelled = false;
-  std::string path, words;
+  std::string path, words, detail;  // detail: what went wrong, for the log and checks (never on screen)
   bool github = false;  // Fetched's
 };
 Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress);

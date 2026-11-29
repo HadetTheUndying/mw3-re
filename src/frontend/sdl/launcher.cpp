@@ -1739,7 +1739,7 @@ bool Launcher::ask_needs(int i, bool play) {
       continue;
     }
     if (checks_[n].kind != GC::kNewer) {  // offline, none for this computer: said in the question
-      std::string w = game_words(n);
+      std::string w = checks_[n].kind == GC::kFailed ? std::string("check the internet connection") : game_words(n);
       w = w.substr(0, w.find('\n'));
       if (!w.empty() && w.back() == ':') w.pop_back();
       if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
@@ -2057,11 +2057,14 @@ void Launcher::got_original(const own::Result& r) {
   if (!r.ok) {
     if (r.cancelled) update_queue_.clear(), update_queue_self_ = false;  // CANCEL: a DOWNLOAD's needs stop here (2.0.1)
     // Kept until the player acts or the next start (the card's GET GAME FILES opens its files screen with RETRY).
-    original_failed_[i] = r.cancelled ? "Getting the game files was canceled" : "The download failed: " + r.summary;
+    std::string said = r.summary;  // plain words (get_original's failure_words, the kit's own); the details logged
+    while (!said.empty() && (said.back() == '.' || said.back() == ' ')) said.pop_back();
+    original_failed_[i] = r.cancelled ? "Getting the game files was canceled" : said;
     std::printf("mw3: launcher: original: %s: not set up: %s\n", key.c_str(), r.summary.c_str());
+    if (!said.empty()) said[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(said[0])));
     status_ = name + " is installed. " +
-              (r.cancelled ? std::string("Getting its original game files was canceled") : "Its original game files could not be fetched (" + r.summary + ")") +
-              ": GET GAME FILES on its card tries again, or finds your own copy.";
+              (r.cancelled ? std::string("Getting its original game files was canceled") : "Its original game files could not be fetched: " + said) +
+              ". GET GAME FILES on its card tries again, or finds your own copy.";
     status_good_ = r.cancelled;
     std::printf("mw3: launcher: %s\n", status_.c_str());
   } else {
@@ -2862,7 +2865,8 @@ void Launcher::game_exited(int i, int code) {
   if (kit) std::printf("mw3: launcher: %s exited (%d)\n", name.c_str(), code);
   else std::printf("mw3launcher: %s exited (%d) after %.1f s\n", name.c_str(), code, secs);
   if (code < 0 && mount && !o_.hidden && !platform::pointer_hands_off()) {  // the game's own box is off while we watch
-    const std::string text = name + " crashed (signal " + std::to_string(-code) + ").\n\nThe log is " + o_.write_dir +
+    std::printf("mw3: launcher: %s crashed (signal %d)\n", name.c_str(), -code);
+    const std::string text = name + " crashed.\n\nThe log is " + o_.write_dir +
                              "/mw3.log\nPlease include it if you report this.";
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, name.c_str(), text.c_str(), nullptr);
   }
@@ -2881,8 +2885,8 @@ void Launcher::game_exited(int i, int code) {
   }
   if (why.size() > 200) why = why.substr(0, 197) + "...";
   if (early && !why.empty()) status_ = name + " stopped at its start: " + why;
-  else if (kit) status_ = code == 0 ? name + " closed." : name + " closed with an error (" + std::to_string(code) + "): see its log.";
-  else status_ = code == 0 ? (was_ready ? name + " closed." : std::string()) : name + " closed with an error (" + std::to_string(code) + "): see mw3.log.";
+  else if (kit) status_ = code == 0 ? name + " closed." : name + " " + sdlfe::exit_words(code) + ": see its log.";  // the code: "exited (N)" above
+  else status_ = code == 0 ? (was_ready ? name + " closed." : std::string()) : name + " " + sdlfe::exit_words(code) + ": see mw3.log.";
   status_good_ = code == 0;
   restore_window();
   if (kit) kit_refresh(i);
