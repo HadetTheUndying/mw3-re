@@ -1087,7 +1087,7 @@ TEST(sdl_program_launcher_takes_a_fetched_catalog) {
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
     const std::string at = "\"badge\": \"badge_bt.png\"";
-    text.replace(text.find(at), at.size(), at + ", \"badge_sha256\": \"" + rekit::sha256_file_hex(dir + "/cat/art/badge_bt.png") + "\"");
+    text.replace(text.find(at), at.size(), at + ", \"badge_sha256\": \"" + rekit::sha256_path_hex(dir + "/cat/art/badge_bt.png") + "\"");
     std::ofstream(dir + "/cat/games.json") << text;
   }
   {
@@ -1890,7 +1890,7 @@ TEST(sdl_program_launcher_takes_only_a_signed_catalog) {
   fs::remove(src("b"), ec), fs::remove(src("c"), ec), fs::remove(src("d"), ec);
   fs::create_directories(dir + "/src/art", ec);
   const std::string good_png = std::string(MW3_ASSETS_FOR_TESTS) + "/launcher/badge_mw3.png", other_png = std::string(MW3_ASSETS_FOR_TESTS) + "/launcher/badge_pm.png";
-  const std::string good_sum = rekit::sha256_file_hex(good_png);
+  const std::string good_sum = rekit::sha256_path_hex(good_png);
   const auto put_badge = [&](int revision, const std::string& sum) {
     put("a", revision, {});
     std::string text = read(src("a"));
@@ -1906,7 +1906,7 @@ TEST(sdl_program_launcher_takes_only_a_signed_catalog) {
   setenv("MW3_CURL_ARGS_TO", args_file.c_str(), 1);
   log = run("art-good", art);
   unsetenv("MW3_CURL_ARGS_TO");
-  EXPECT(rekit::sha256_file_hex(art + "/catalog/badge_new.png") == good_sum && !has(log, "art badge_new.png"));
+  EXPECT(rekit::sha256_path_hex(art + "/catalog/badge_new.png") == good_sum && !has(log, "art badge_new.png"));
   {
     const std::string a = read(args_file);
     const auto asked_fresh = [&](const std::string& u) {  // each request's arguments end with its address
@@ -3282,7 +3282,7 @@ TEST(sdl_update_download_falls_back_to_the_second_home) {
   fs::remove(dir / "gh" / ours, ec), fs::remove(dir / "h1" / ours, ec);
   sdlfe::Downloaded d = sdlfe::download_update(v.release, to, nullptr);
   std::printf("  github's and the first home's gone: %s\n", d.ok ? "downloaded" : d.words.c_str());
-  EXPECT(d.ok && fs::file_size(d.path, ec) == bytes.size() && rekit::sha256_file_hex(d.path) == sum);
+  EXPECT(d.ok && fs::file_size(d.path, ec) == bytes.size() && rekit::sha256_path_hex(d.path) == sum);
   lay();
   for (const char* home : {"gh", "h1", "h2"}) fs::remove(dir / home / ours, ec);
   d = sdlfe::download_update(v.release, to, nullptr);
@@ -3325,7 +3325,7 @@ TEST(sdl_update_download_takes_signed_sums) {
   sign_fixture((dir / "SHA256SUMS").string(), {1});
   sdlfe::Downloaded d = get(false, true);
   std::printf("  signed, untrusted home: %s\n", d.ok ? "downloaded" : d.words.c_str());
-  EXPECT(d.ok && rekit::sha256_file_hex(d.path) == sum);
+  EXPECT(d.ok && rekit::sha256_path_hex(d.path) == sum);
   d = get(false, false);
   std::printf("  unsigned, untrusted home: %s (%s)\n", d.words.c_str(), d.detail.c_str());
   EXPECT(!d.ok && d.words == "This release can't be checked, so nothing was downloaded. Try again later." && d.detail == "its SHA256SUMS is not signed" &&
@@ -3399,7 +3399,7 @@ TEST(sdl_update_download_falls_back_to_the_backup) {
   lay();
   put("gh", ours, std::string(200000, 'x'));
   d = sdlfe::download_update(r, to, nullptr);
-  EXPECT(d.ok && rekit::sha256_file_hex(d.path) == sum);
+  EXPECT(d.ok && rekit::sha256_path_hex(d.path) == sum);
   // GitHub without SHA256SUMS: its file checked against the backup's line (the backup's file gone, so GitHub's served).
   lay();
   fs::remove(dir / "gh" / "SHA256SUMS", ec), fs::remove(dir / "bk" / ours, ec);

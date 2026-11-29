@@ -430,7 +430,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
       c.why = Fetched::kCancelled;
       return c;
     }
-    const std::string got = rekit::sha256_file_hex(path);
+    const std::string got = rekit::sha256_path_hex(fs::path(path));  // made by path.string(): back the same way, as curl wrote it
     if (got != want) {
       fs::remove(path, ec);
       f.why = Fetched::kMismatch, f.want = want, f.got = got;

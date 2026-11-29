@@ -144,7 +144,7 @@ void fetch_art(const u::Catalog& c, const std::string& url, const fs::path& dir,
         std::printf("mw3: launcher: catalog: art %s not fetched: the catalog gives no sha256 for it\n", name.c_str());
         continue;
       }
-      if (fs::exists(dir / name, ec) && rekit::sha256_file_hex((dir / name).string()) == sum) continue;
+      if (fs::exists(dir / name, ec) && rekit::sha256_path_hex(dir / name) == sum) continue;
       std::string png, error;
       if (!sdlfe::curl_get(base + name, sdlfe::settings::whole(sdlfe::settings::kArtSeconds), &png, &error, allow_file) || !is_png(png)) {
         std::printf("mw3: launcher: catalog: art %s not fetched: %s\n", name.c_str(), error.empty() ? "not a PNG" : error.c_str());
@@ -323,7 +323,7 @@ void check_cached_art(const Here& h) {
     for (const auto& [name, sum] : art_of(g)) {
       std::error_code ec;
       if (name.empty() || fs::exists(carried / name, ec) || !fs::exists(dir / name, ec)) continue;
-      if (!sum.empty() && rekit::sha256_file_hex((dir / name).string()) == sum) continue;
+      if (!sum.empty() && rekit::sha256_path_hex(dir / name) == sum) continue;
       fs::remove(dir / name, ec);
       std::printf("mw3: launcher: catalog: art %s in the cache: %s: removed\n", name.c_str(), sum.empty() ? "no sha256 for it" : "not its sha256");
     }

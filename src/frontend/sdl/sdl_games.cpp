@@ -266,13 +266,13 @@ bool unpack(const std::string& file, const fs::path& into, const Progress& progr
 std::map<std::string, std::string> tree_hashes(const fs::path& p) {
   std::map<std::string, std::string> out;
   std::error_code ec;
-  if (fs::is_regular_file(fs::symlink_status(p, ec))) return {{"", rekit::sha256_file_hex(p.string())}};
+  if (fs::is_regular_file(fs::symlink_status(p, ec))) return {{"", rekit::sha256_path_hex(p)}};
   for (auto it = fs::recursive_directory_iterator(p, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
     if (it->is_symlink(ec)) {
       it.disable_recursion_pending();
       continue;
     }
-    if (it->is_regular_file(ec)) out[fs::relative(it->path(), p, ec).generic_string()] = rekit::sha256_file_hex(it->path().string());
+    if (it->is_regular_file(ec)) out[fs::relative(it->path(), p, ec).generic_string()] = rekit::sha256_path_hex(it->path());
   }
   return out;
 }
@@ -849,10 +849,10 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
 
 FileCheck check_file(const std::string& file) {
   FileCheck c;
-  c.sha256 = rekit::sha256_file_hex(file);
+  c.sha256 = rekit::sha256_path_hex(fs::u8path(file));  // UTF-8, as the picker gives it
   std::error_code ec;
-  const fs::path sums = fs::path(file).parent_path() / "SHA256SUMS";
-  const std::string name = fs::path(file).filename().string();
+  const fs::path sums = fs::u8path(file).parent_path() / "SHA256SUMS";
+  const std::string name = fs::u8path(file).filename().string();
   if (!fs::is_regular_file(sums, ec)) {
     c.words = "It can't be checked: put the SHA256SUMS file from the same release page beside it.";  // the file the player must add, named
     return c;
@@ -1254,7 +1254,7 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
     else if (progress && !progress(kOriginalSetupFrom, "Checking the original game files")) {
       fs::remove(file, ec);
       return d.cancelled = true, d.words = "canceled", d;
-    } else if (rekit::sha256_file_hex(file.string()) != s.sha256) bad = "it does not match its SHA-256";
+    } else if (rekit::sha256_path_hex(file) != s.sha256) bad = "it does not match its SHA-256";
     if (bad.empty()) {
       got = file;
       break;
