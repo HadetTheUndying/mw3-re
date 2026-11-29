@@ -930,7 +930,7 @@ TEST(sdl_games_check_file_reads_its_sums) {
   const std::string file = dir + "/Game-x.zip", abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   std::ofstream(file, std::ios::binary) << "abc";
   const FC none = sdlfe::games::check_file(file);
-  EXPECT(none.kind == FC::kNoSums && none.sha256 == abc && none.words == "It can't be checked: put the release's SHA256SUMS file beside it.");
+  EXPECT(none.kind == FC::kNoSums && none.sha256 == abc && none.words == "It can't be checked: put the SHA256SUMS file from the same release page beside it.");
   std::ofstream(dir + "/SHA256SUMS") << abc << "  Game-x.zip\n";
   const FC ok = sdlfe::games::check_file(file);
   EXPECT(ok.kind == FC::kMatches && ok.sha256 == abc);

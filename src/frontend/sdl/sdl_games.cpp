@@ -527,7 +527,7 @@ FileCheck check_file(const std::string& file) {
   const fs::path sums = fs::path(file).parent_path() / "SHA256SUMS";
   const std::string name = fs::path(file).filename().string();
   if (!fs::is_regular_file(sums, ec)) {
-    c.words = "It can't be checked: put the release's SHA256SUMS file beside it.";  // the file the player must add, named
+    c.words = "It can't be checked: put the SHA256SUMS file from the same release page beside it.";  // the file the player must add, named
     return c;
   }
   const std::string want = u::sums_line(read_text(sums), name);
