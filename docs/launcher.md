@@ -251,6 +251,29 @@ size and a larger window shows the same layout larger.
   `MW3_LAUNCHER_SHOT_SIZE=1708x960` at that size; `MW3_LAUNCHER_MOUSE` plays mouse
   steps ("move 712,130;click 712,130;wheel -2;down 800,120;up 800,300").
 
+### Messages and their room (2026-11-28)
+
+No message runs under a button (Owen saw a launcher's red error drawn behind its buttons). Each message has an area
+of its own; `model()` wraps it there (`wrap_lines`, which also breaks a folder wider than a line) and, past the
+area's last line, cuts it with "…" (`clip_lines`), the whole message in the log once as
+`cut to fit (<area>): <message>`. Text is measured 4% narrower than its area, so the lines drawn at any scale are
+never more than counted.
+
+| area | where | lines |
+|---|---|---|
+| top | the games' top line, between BATTLETECH and the pill (a hovered card's tip too) | 3 |
+| find words / find | the find screen's box (a kit game's own words) / the slot above FIND THE GAME | 3 / 2 |
+| data | under the plates | 2 (1 with two plates: it moves under the second) |
+| ask, ask words | an ask's status, then its question, in what is left above its buttons | by room |
+| game page | grows up from BACK's row line | 3 (1 under WHAT'S NEW's box) |
+| notes | under BEFORE YOU PLAY's notes, when the smallest size does not fit | what is left |
+| update | the launcher update's answer | 2 |
+| work, work part | the step / the file | 1 / 5 |
+
+A game's ask for its needs (DOWNLOAD …?) puts its question under its title (it ran over it before).
+Checks: `MW3_LAUNCHER_SHOT_STATUS` gives a shot's screen a message, `MW3_LAUNCHER_SHOT_WORDS` its words (an ask's
+question); `--launcher-screen needs` is MechWarrior 1 Remake's ask for the other two.
+
 ## Pirate's Moon (2026-11-06)
 
 `mw3pm` is found in the launcher's own folder (`own_dir`, as `mw3`: a bundle's

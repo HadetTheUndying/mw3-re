@@ -19,6 +19,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -839,6 +840,7 @@ class Launcher {
   std::vector<std::string> move_copied_;
   std::shared_ptr<std::vector<std::string>> move_copied_out_;
   int confirm_go_ = 0;
+  std::string shot_words_;  // MW3_LAUNCHER_SHOT_WORDS (checks)
   int work_game_ = -1;  // the game a kGameInstall work installs (-1: from a file, not read yet)
   bool auto_go_ = false;  // MW3_LAUNCHER_PICK (checks): its look's INSTALL pressed too
   bool auto_ok_ = false;
@@ -3548,6 +3550,16 @@ UiModel Launcher::model() {
   static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "update", "copies", "game"};
   UiModel m;
   m.screen = kNames[screen_];
+  // Every message has an area of its own and never runs under a button (2026-11-28): wrapped there, and cut with
+  // "..." past its last line, the whole of it in the log (once). Measured a little narrower than the area, so the
+  // drawn lines at any scale are no more than counted.
+  static std::set<std::string> cut_logged;
+  auto cut = [&](const std::string& s, int size, int width, int lines, const char* where) {
+    bool was = false;
+    const std::string c = clip_lines(s, std::max(1, lines), width * 24 / 25, [&](const std::string& t) { return text_.width(t, size); }, &was);
+    if (was && cut_logged.insert(std::string(where) + "\n" + s).second) std::printf("mw3: launcher: cut to fit (%s): %s\n", where, s.c_str());
+    return c;
+  };
   for (size_t i = 0; i < buttons_.size(); ++i) {
     const Button& b = buttons_[i];
     m.buttons[b.group].push_back({static_cast<int>(i), b.label, b.sub, b.kind, b.enabled, static_cast<int>(b.sub_keep)});
@@ -3621,7 +3633,7 @@ UiModel Launcher::model() {
       }
       if (m.lines.size() > 3) m.lines.resize(3);
       for (UiLine& l : m.lines) l.text = text_.fit(l.text, 13, 480);
-      m.status = text_.fit(status_, 13, 480);
+      m.status = cut(status_, 13, 480, page_notes_ && !page_confirm_ ? 1 : 3, "game page");  // clear of "Scroll for more"
       if (page_notes_ && !page_confirm_) {
         m.variant = "notes", m.page_notes = page_notes_lines(i);
         static std::string logged;  // the lines in the log once a change (the checks read them)
@@ -3639,6 +3651,8 @@ UiModel Launcher::model() {
       const NotesLayout l = notes_layout();
       m.notes = notes_;
       m.notes_size = l.size, m.notes_width = l.width, m.notes_gap = l.gap, m.notes_line = text_.line_skip(l.size);
+      if (!l.fits && !m.status.empty())  // what is left above ADD / OK
+        m.status = cut(m.status, 13, 480, ((l.add_y >= 0 ? l.add_y : l.ok_y) - 6 - l.status_y) / std::max(1, text_.line_skip(13)), "notes");
       break;
     }
     case kConfirm:
@@ -3655,6 +3669,7 @@ UiModel Launcher::model() {
         m.path = text_.fit(place_.empty() ? (fs::path(games_root_) / upgrades::update::game_info(upgrades::update::game_at(place_game_)).key).make_preferred().string() : place_, 14, 440, 3);
       } else if (confirm_go_ == 9 && needs_game_ >= 0) {
         m.title = "DOWNLOAD " + upper(upgrades::update::catalog_game(upgrades::update::game_at(needs_game_)).name) + "?";
+        m.variant = "ask titled";  // its question under the title
       } else if (confirm_go_ == 8) {
         m.variant = "nomusic", m.title = "NO MUSIC ADDED";
       } else if (confirm_go_ == 4 || confirm_go_ == 6) {
@@ -3665,7 +3680,7 @@ UiModel Launcher::model() {
       const std::string version = update_ ? upgrades::update::plain_version(update_->release.tag) : std::string();
       m.title = "BATTLETECH LAUNCHER " + version;
       m.notes = update_lines_;
-      m.words = !status_.empty() ? status_ : "Update the launcher to " + version + "? Your games, mods, pilots, saves and settings are kept.";
+      m.words = !status_.empty() ? cut(status_, 13, 500, 2, "update") : "Update the launcher to " + version + "? Your games, mods, pilots, saves and settings are kept.";
       if (status_.empty()) m.status_kind = "good";
       break;
     }
@@ -3687,6 +3702,40 @@ UiModel Launcher::model() {
       m.percent = std::to_string(std::lround(p.fraction * 100)) + "%", m.stage = p.stage, m.message = p.message;
       break;
     }
+  }
+  if (!shot_words_.empty()) m.words = shot_words_;
+  switch (screen_) {  // each message cut to its area (launcher.rcss places them)
+    case kMain: {  // the top line: between BATTLETECH and the pill, 3 lines
+      const bool pill = m.buttons.count("pill") && !m.buttons["pill"].empty();
+      m.status = cut(m.status, 12, 768 - 46 - 12 - text_.width(m.heading, 30) - 20 - (pill ? 248 : 0), 3, "top");
+      break;
+    }
+    case kSetupScreen:  // the box (3 lines), the slot above FIND THE GAME (2)
+      m.words = cut(m.words, 13, 480, 3, "find words"), m.status = cut(m.status, 13, 480, 2, "find");
+      break;
+    case kDataScreen:  // under the plates: two plates leave a line
+      if (m.buttons.count("plates") && m.buttons["plates"].size() > 1) m.variant = "two";
+      m.status = cut(m.status, 13, 480, m.variant == "two" ? 1 : 2, "data");
+      break;
+    case kConfirm: {  // the answer's words, its folder and its status above the answers' buttons
+      const bool found = m.variant == "found", place = m.variant == "place", nomusic = m.variant == "nomusic";
+      const bool long_ask = m.variant == "ask long", titled = m.variant == "ask titled";
+      const int top = found ? 144 : place ? 88 : nomusic ? 64 : titled ? 76 : 40, below = found ? 247 : place ? 237 : nomusic ? 153 : long_ask ? 241 : 203;
+      const int size = found ? 14 : nomusic ? 15 : place ? 14 : 16, line = (size * 157 + 50) / 100;  // .part's line-height 1.57
+      int room = below - top - 4;
+      if (!m.path.empty()) room -= (place ? 22 : 7) + 22;
+      if (!m.status.empty()) {
+        m.status = cut(m.status, 13, 460, room >= 6 + 2 * 21 + 2 * line ? 2 : 1, "ask");
+        room -= 6 + static_cast<int>(wrap_lines(m.status, 460 * 24 / 25, [&](const std::string& t) { return text_.width(t, 13); }).size()) * 21;
+      }
+      m.words = cut(m.words, size, found ? 540 : 460, room / line, "ask words");
+      break;
+    }
+    case kWorking:  // a line for the step, five for its part
+      m.stage = cut(m.stage, 13, 640, 1, "work"), m.message = cut(m.message, 10, 640, 5, "work part");
+      break;
+    default:
+      break;
   }
   // Left on screen while the system's picker comes up.
   if (ask_pending_) m.picker = ask_is_folder_ ? "Opening the folder picker..." : "Opening the file picker...";
@@ -4955,8 +5004,16 @@ LauncherChoice Launcher::run() {
       work_->title = "INSTALLING MECHWARRIOR 3";
       work_->progress = {"Copying the movies", 0.62, "VIDEO\\C1M3.AVI"};
     }
+    if (o_.screen == "needs") {  // INSTALL's ask for what a game needs (MechWarrior 1 Remake's: both others)
+      needs_game_ = 2, confirm_go_ = 9, screen_ = kConfirm;
+      confirm_text_ = "MechWarrior 1 Remake needs MechWarrior 3 and Pirate's Moon. Install all three? Up to 1.4 GB.";
+    }
+    // Checks of the messages' room: MW3_LAUNCHER_SHOT_STATUS the screen's message, _WORDS its words (an ask's question)
+    if (const char* t = SDL_getenv("MW3_LAUNCHER_SHOT_STATUS")) status_ = t, status_good_ = false;
+    if (const char* t = SDL_getenv("MW3_LAUNCHER_SHOT_WORDS")) (screen_ == kConfirm ? confirm_text_ : shot_words_) = t;
     layout();
     if (!buttons_.empty()) hot_ = 0;
+    if (SDL_getenv("MW3_LAUNCHER_SHOT_STATUS")) hot_ = -1;  // its message, not a hovered card's tip
     const Uint64 td = SDL_GetTicksNS();
     // Drawn without a window; MW3_LAUNCHER_SHOT_SIZE (checks): as in a window of that many pixels (1708x960).
     int sw = W, sh = H;
@@ -4993,7 +5050,7 @@ LauncherChoice Launcher::run() {
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
   if (!o_.setup_only && !o_.pm) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
   if (o_.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
-  if (o_.hidden || !o_.shot.empty()) flags |= SDL_WINDOW_HIDDEN;  // a shot is drawn unseen too: no window on the screen of whoever runs the checks
+  if (o_.hidden) flags |= SDL_WINDOW_HIDDEN;
   win_ = SDL_CreateWindow(o_.setup_only || o_.pm ? (o_.pm ? "Pirate's Moon" : "MechWarrior 3") : "BattleTech", o_.win_w, o_.win_h, flags);
   if (!win_ || !(ren_ = SDL_CreateRenderer(win_, nullptr)) || !ui_.attach(ren_)) {
     std::fprintf(stderr, "mw3: launcher: no window (%s): straight to the game\n", SDL_GetError());

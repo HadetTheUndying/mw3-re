@@ -333,6 +333,63 @@ TEST(launcher_long_path_fits_the_button) {
 }
 
 
+// No message runs under a button (lead, 2026-11-28: red text drawn behind the buttons): each is wrapped in its own
+// area and cut with "..." past its last line. A folder wider than a line breaks inside, as the screens' word-break does.
+TEST(launcher_messages_cut_to_their_lines) {
+  auto chars = [](const std::string& t) {  // a width per character, the mark one
+    int n = 0;
+    for (unsigned char c : t) n += (c & 0xc0) != 0x80;
+    return n;
+  };
+  const std::string more = "\xe2\x80\xa6";
+  bool cut = true;
+  EXPECT(sdlfe::clip_lines("short words", 2, 40, chars, &cut) == "short words" && !cut);
+  const std::string path = "C:\\Users\\Christopher-Alexander\\AppData\\Local\\Programs\\BattleTech\\MechWarrior 1 Remake\\mw1\\logs\\setup.log";
+  for (const std::vector<std::string>& w : {sdlfe::wrap_lines(path, 30, chars), sdlfe::wrap_lines("see " + path, 30, chars)}) {
+    EXPECT(w.size() >= 4);
+    for (const std::string& l : w) EXPECT(chars(l) <= 30);
+  }
+  const std::string msg = "MechWarrior 1 Remake: Its setup ended without an answer (-1073741819): see its log, " + path;
+  for (int lines : {1, 2, 3}) {
+    const std::string c = sdlfe::clip_lines(msg, lines, 40, chars, &cut);
+    const std::vector<std::string> w = sdlfe::wrap_lines(c, 40, chars);
+    std::printf("  %d: %s\n", lines, c.c_str());
+    EXPECT(cut && static_cast<int>(w.size()) <= lines && c.size() > more.size() && c.compare(c.size() - more.size(), more.size(), more) == 0);
+    EXPECT(msg.rfind(c.substr(0, c.size() - more.size()), 0) == 0);  // its start, unchanged
+    EXPECT(static_cast<int>(w.size()) == lines);  // as much as fits: every line used
+  }
+}
+
+// The longest real messages on each screen, at the smallest scale and at 4K: each cut to its area, the whole of it in
+// the log (shots: tools in docs/launcher.md, Messages and their room).
+TEST(sdl_program_launcher_messages_stay_in_their_area) {
+  const std::string dir = std::string(MW3_TEST_TMP) + "/launcher_message_room";
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec), std::filesystem::create_directories(dir + "/games", ec);
+  setenv("MW3_GAMES_DIR", (dir + "/games").c_str(), 1);
+  const std::string path = "C:\\Users\\Christopher-Alexander\\AppData\\Local\\Programs\\BattleTech\\MechWarrior 1 Remake\\mw1\\logs\\mechwarrior-setup-2026-11-28.log";
+  const std::string status = "MechWarrior 1 Remake: Its setup ended without an answer (-1073741819): see its log, " + path + " " + path;
+  setenv("MW3_LAUNCHER_SHOT_STATUS", status.c_str(), 1);
+  struct Room {
+    const char* screen;
+    const char* where;
+  };
+  for (const char* size : {"640x360", "3840x2160"})
+    for (const Room& r : {Room{"setup", "find"}, Room{"data", "data"}, Room{"place", "ask"}, Room{"game:mw3", "game page"}, Room{"main", "top"}}) {
+      setenv("MW3_LAUNCHER_SHOT_SIZE", size, 1);
+      const std::string name = std::string(r.screen).substr(0, 5) + "-" + size, log = dir + "/" + name + ".log";
+      const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--launcher-shot", dir + "/" + name + ".bmp", "--launcher-screen", r.screen}, log);
+      int st = 0;
+      EXPECT(waited(pid, &st) && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+      std::ifstream f(log);
+      const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      const bool said = text.find(std::string("cut to fit (") + r.where + "): " + status + "\n") != std::string::npos;
+      std::printf("launcher %s at %s: cut and logged whole %d\n", r.screen, size, said);
+      EXPECT(said);
+    }
+  unsetenv("MW3_LAUNCHER_SHOT_STATUS"), unsetenv("MW3_LAUNCHER_SHOT_SIZE"), unsetenv("MW3_GAMES_DIR");
+}
+
 // The launcher's narrow spaces (lead, setup.png: "No MechWarrior 3was
 // found"): DIN Condensed's space is 2 pixels at 13 and its digits draw a
 // pixel past their advance, so the space after a digit vanished. A space

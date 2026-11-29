@@ -108,7 +108,7 @@
       <div class="foot" buttons="foot"/>
     </div>
 
-    <div class="part data" data-if="screen == 'data'">
+    <div class="part data" data-if="screen == 'data'" data-class-two="variant == 'two'">
       <div class="words">{{words}}</div>
       <div class="path">{{path}}</div>
       <div class="col plates" buttons="plates"/>

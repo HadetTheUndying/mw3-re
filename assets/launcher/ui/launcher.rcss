@@ -206,7 +206,8 @@ btn.seg.off .divider { background: #5a616a; }
 .gamepage.ask .lines { top: 40dp; }
 .gamepage.ask .plates { top: 129dp; }
 .part > .status.over { top: 251dp; }
-.gamepage > .status.over { left: 0; width: 640dp; top: 262dp; line-height: 17dp; }
+/* its message sits on BACK's row line and grows up: three lines under the rows, one under WHAT'S NEW's box */
+.gamepage > .status.over { left: 80dp; width: 480dp; top: auto; bottom: 49dp; line-height: 17dp; }
 /* its tabs (2.2.0): SETTINGS and WHAT'S NEW, and WHAT'S NEW's notes, scrolling */
 .gamepage .tabs { position: absolute; top: 4dp; left: 0; width: 640dp; display: flex; column-gap: 8dp; }
 .gamepage .tabs.empty { display: none; }
@@ -228,10 +229,12 @@ btn.flat.tab.current { border-color: #ffb040; color: #ffb040; }
 .data .plates { top: 153dp; }
 .data .plates btn { height: 46dp; margin-bottom: 8dp; }
 .data > .status.over { top: 243dp; }
+.data.two > .status.over { top: 259dp; }  /* under the second plate */
 
 .confirm fit.title { top: 38dp; font-size: 18dp; }
 .confirm .answer { position: absolute; left: 90dp; width: 460dp; }
 .confirm.ask .answer { top: 40dp; font-size: 16dp; }
+.confirm.ask.titled .answer { top: 76dp; }  /* under DOWNLOAD ...? */
 .confirm.ask .answer .words { font-size: 16dp; }
 .confirm.ask .go { top: 195dp; }
 .confirm.ask.long .go { top: 233dp; }
