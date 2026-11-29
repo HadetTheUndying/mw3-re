@@ -23,3 +23,22 @@ script), else `test-ledger.jsonl` in the build folder. The data the tests read i
 under `assets/`, always, and under each `--data` path. The game install (`game/`) is not. It reads Ninja builds
 only (configure with `cmake -S . -B build -G Ninja`), and covers the test binaries that take `MW3_TEST`, not the tests ctest runs as CMake scripts.
 `tools/test_ledger.py selftest` checks the tool itself.
+
+### Per-test reach (measured 2026-11-29, not done)
+
+The ledger's fingerprint covers a whole binary. A finer one by test file was tried: each test file's reach found from the
+objects' symbols (`nm`), with static initializers followed through `objdump -dr`. The measured reach, as a share of the
+binary's objects with the harness and initializers included:
+
+| Binary | Test files | Median reach | Range |
+|---|---|---|---|
+| mw3tests | 57 | 77% | 77-80% |
+| mw3pmtests | 62 | 76% | 76-78% |
+| mw1tests (Remake) | 32 | 79% | 76-87% |
+| rekit_tests | 15 | 8% | 8-31% |
+| launchertests | 3 | 12% | 11-20% |
+
+In the games the core is one cluster of about 75% of the objects: anything that touches `zgame::game()`, `zsnd::state()`
+or the interpreter reaches it, and the PM and Remake harnesses call `zgame::set_game` themselves. So any edit there
+still reruns every test, and the split was dropped. Instead, the ledger refuses a whole binary and a run estimated at 30
+minutes or more without a `--reason`.
