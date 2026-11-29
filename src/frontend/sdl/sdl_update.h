@@ -24,6 +24,10 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
 // lifted: the run still reads only folders it is given, opens no picker and touches no trash (docs/launcher.md).
 bool live_check();
 
+// Windows: "/CURRENTUSER" or "/ALLUSERS" when this program's folder is the launcher's own Setup-registered install
+// (its AppId's InstallLocation; MW3_LAUNCHER_APP_ID names a twin's stand-in), else nullptr. Elsewhere always nullptr.
+const char* registered_scope();
+
 // The launcher closing (lead 2026-11-23: a quit never waits on the network): every curl_get or curl_download running
 // is stopped at once (curl killed, the call failing with "the launcher is closing") and any later one fails at once,
 // so the checks' threads end and are joined in moments. `false` asks again: each Launcher's start (a process may

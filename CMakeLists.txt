@@ -146,6 +146,7 @@ set(LAUNCHER_SOURCES
   src/frontend/sdl/launcher_job.cpp
   src/frontend/sdl/launcher_settings.cpp
   src/frontend/sdl/launcher_folder.cpp
+  src/frontend/sdl/launcher_pins.cpp
   src/frontend/sdl/sdl_update.cpp
   src/frontend/sdl/sdl_games.cpp
   src/frontend/sdl/sdl_catalog.cpp
@@ -159,6 +160,9 @@ set(LAUNCHER_SOURCES
 add_library(mw3launcherlib STATIC ${LAUNCHER_SOURCES})
 target_include_directories(mw3launcherlib PUBLIC src)
 target_link_libraries(mw3launcherlib PUBLIC mw3rmlui mw3update rekit_sdl SDL3::SDL3)
+if(WIN32)
+  target_link_libraries(mw3launcherlib PUBLIC ole32 uuid shell32)  # launcher_pins' shell links
+endif()
 if(APPLE)
   target_link_libraries(mw3launcherlib PUBLIC "-framework Foundation")  # sdl_games' Dock and Finder calls (objc)
 endif()

@@ -5378,3 +5378,113 @@ TEST(sdl_program_launcher_whats_new_after_an_update) {
   EXPECT(b_ok && !has(b, "WHAT'S NEW, updated") && has(b, "screen game: GAME FILES"));
 }
 #endif
+
+// Taskbar pins (launcher_pins.h, 2026-11-30): a Setup run over the shoulder leaves the user's pins going to the old,
+// removed launcher, and its next start points them here. Only a pin to a missing mw3launcher.exe that is not this one.
+#include "frontend/sdl/launcher_pins.h"
+TEST(launcher_pins_to_a_missing_launcher_only) {
+  using sdlfe::pins::needs_repoint;
+  const std::string own = "C:\\Users\\p\\AppData\\Local\\Programs\\BattleTech\\mw3launcher.exe";
+  EXPECT(needs_repoint("C:\\Program Files\\BattleTech\\mw3launcher.exe", false, own));
+  EXPECT(needs_repoint("C:/PROGRAM FILES/BattleTech/MW3Launcher.EXE", false, own));  // any case, either slash
+  EXPECT(!needs_repoint("C:\\Program Files\\BattleTech\\mw3launcher.exe", true, own));  // still there: the player's
+  EXPECT(!needs_repoint("C:\\Program Files\\BattleTech\\mw3.exe", false, own));  // a game's pin, not ours
+  EXPECT(!needs_repoint("C:\\Old\\mw3launcher.exe.bak", false, own) && !needs_repoint("C:\\Old\\notmw3launcher.exe", false, own));
+  EXPECT(!needs_repoint("c:/users/P/AppData/Local/Programs/BattleTech/MW3LAUNCHER.exe", false, own));  // this one
+  EXPECT(!needs_repoint("", false, own) && !needs_repoint("C:\\Old\\mw3launcher.exe", false, ""));
+}
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <objbase.h>
+#include <shobjidl.h>
+#undef near
+#undef far
+#undef small
+namespace fs = std::filesystem;
+namespace {
+bool make_link(const fs::path& lnk, const fs::path& target) {
+  IShellLinkW* link = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&link)))) return false;
+  link->SetPath(target.wstring().c_str());
+  link->SetWorkingDirectory(target.parent_path().wstring().c_str());
+  link->SetIconLocation(target.wstring().c_str(), 0);
+  IPersistFile* file = nullptr;
+  bool ok = SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)));
+  if (ok) ok = SUCCEEDED(file->Save(lnk.wstring().c_str(), TRUE)), file->Release();
+  link->Release();
+  return ok;
+}
+struct Link { std::string target, dir, icon; };
+Link read_link(const fs::path& lnk) {
+  Link out;
+  IShellLinkW* link = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&link)))) return out;
+  IPersistFile* file = nullptr;
+  if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
+    wchar_t buf[2048] = {};
+    int index = 0;
+    if (SUCCEEDED(file->Load(lnk.wstring().c_str(), STGM_READ))) {
+      if (SUCCEEDED(link->GetPath(buf, 2048, nullptr, 0))) out.target = fs::path(buf).u8string();
+      buf[0] = 0;
+      if (SUCCEEDED(link->GetWorkingDirectory(buf, 2048))) out.dir = fs::path(buf).u8string();
+      buf[0] = 0;
+      if (SUCCEEDED(link->GetIconLocation(buf, 2048, &index))) out.icon = fs::path(buf).u8string();
+    }
+    file->Release();
+  }
+  link->Release();
+  return out;
+}
+bool same_path(const std::string& a, const fs::path& b) {
+  std::string x = a, y = b.u8string();
+  for (std::string* s : {&x, &y})
+    for (char& c : *s) c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return x == y;
+}
+}  // namespace
+
+// Real shortcut files in a scratch folder: only the one to a missing launcher changes (its folder and icon too), and a
+// twin (a stand-in AppId) never looks at the user's own pins.
+TEST(launcher_pins_repointed_on_windows) {
+  std::error_code ec;
+  const fs::path dir = fs::u8path(MW3_TEST_TMP_ROOT) / "pins-test";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "pins", ec);
+  fs::create_directories(dir / "here", ec);
+  fs::create_directories(dir / "new", ec);
+  const fs::path own = dir / "new" / "mw3launcher.exe", here = dir / "here" / "mw3launcher.exe";
+  const fs::path gone = dir / "gone" / "mw3launcher.exe", game = dir / "gone" / "mw3.exe";
+  std::ofstream(own).put('x');
+  std::ofstream(here).put('x');
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  EXPECT(make_link(dir / "pins" / "BattleTech.lnk", gone) && make_link(dir / "pins" / "Other copy.lnk", here) &&
+         make_link(dir / "pins" / "MechWarrior 3.lnk", game) && make_link(dir / "pins" / "This one.lnk", own));
+  EXPECT(sdlfe::pins::repoint_missing((dir / "pins").u8string(), own.u8string()) == 1);
+  const Link a = read_link(dir / "pins" / "BattleTech.lnk");
+  std::printf("  BattleTech.lnk: %s (in %s, icon %s)\n", a.target.c_str(), a.dir.c_str(), a.icon.c_str());
+  EXPECT(same_path(a.target, own) && same_path(a.dir, own.parent_path()) && same_path(a.icon, own));
+  EXPECT(same_path(read_link(dir / "pins" / "Other copy.lnk").target, here));
+  EXPECT(same_path(read_link(dir / "pins" / "MechWarrior 3.lnk").target, game));
+  EXPECT(same_path(read_link(dir / "pins" / "This one.lnk").target, own));
+  EXPECT(sdlfe::pins::repoint_missing((dir / "pins").u8string(), own.u8string()) == 0);  // once only
+  if (SUCCEEDED(init)) CoUninitialize();
+
+  // Where the start looks: a check's folder when named; never the user's own for a twin.
+  const char* had_pins = std::getenv("MW3_PINS_DIR");
+  const char* had_id = std::getenv("MW3_LAUNCHER_APP_ID");
+  const std::string keep_pins = had_pins ? had_pins : "", keep_id = had_id ? had_id : "";
+  _putenv_s("MW3_PINS_DIR", "");
+  _putenv_s("MW3_LAUNCHER_APP_ID", "");
+  const std::string usual = sdlfe::pins::start_dir();
+  std::printf("  usual pins folder: %s\n", usual.c_str());
+  EXPECT(has(usual, "\\User Pinned\\TaskBar"));
+  _putenv_s("MW3_LAUNCHER_APP_ID", "B7E5F001-1A2B-4C3D-8E4F-5A6B7C8D9E01");
+  EXPECT(sdlfe::pins::start_dir().empty());
+  _putenv_s("MW3_PINS_DIR", (dir / "pins").u8string().c_str());
+  EXPECT(sdlfe::pins::start_dir() == (dir / "pins").u8string());
+  _putenv_s("MW3_PINS_DIR", keep_pins.c_str());
+  _putenv_s("MW3_LAUNCHER_APP_ID", keep_id.c_str());
+  fs::remove_all(dir, ec);
+}
+#endif

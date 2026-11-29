@@ -837,24 +837,17 @@ bool same_dir(const fs::path& a, const fs::path& b) {
   return a.lexically_normal() == b.lexically_normal();
 }
 
+// The running program's folder, without a trailing separator (no \" at a quote's end).
+std::string own_folder() {
+  std::string dir = portable_dir();
+  while (dir.size() > 3 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
+  return dir;
+}
+
 bool silent_setup_args(std::vector<std::string>* args) {
-  std::string dir = portable_dir();  // the running program's folder
-  while (dir.size() > 3 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();  // no \" at the quote's end
+  const std::string dir = own_folder();
   if (dir.empty()) return false;
-  // Which registration is this copy's: an all-users one (HKLM) and an only-for-me one (HKCU) may both be there
-  // (6e1840e62 leaves the all-users copy), so the scope is the one whose folder this is.
-  const std::string key = launcher_uninstall_key();
-  const char* scope = nullptr;
-  for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-    for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {
-      wchar_t buf[2048];
-      DWORD size = sizeof buf;
-      if (RegGetValueW(hive, fs::u8path(key).wstring().c_str(), L"InstallLocation", RRF_RT_REG_SZ | view, nullptr, buf, &size) != ERROR_SUCCESS) continue;
-      if (same_dir(fs::path(buf), fs::u8path(dir))) scope = hive == HKEY_CURRENT_USER ? "/CURRENTUSER" : "/ALLUSERS";
-      if (scope) break;
-    }
-    if (scope) break;
-  }
+  const char* scope = registered_scope();
   if (!scope) {
     std::printf("mw3: launcher: update: this copy (%s) is not a Setup's registered install: the Setup shows its pages\n", dir.c_str());
     return false;
@@ -865,6 +858,25 @@ bool silent_setup_args(std::vector<std::string>* args) {
   return true;
 }
 }  // namespace
+
+const char* registered_scope() {
+  const std::string dir = own_folder();
+  if (dir.empty()) return nullptr;
+  // Which registration is this copy's: an all-users one (HKLM) and an only-for-me one (HKCU) may both be there
+  // (6e1840e62 leaves the all-users copy), so the scope is the one whose folder this is.
+  const std::string key = launcher_uninstall_key();
+  for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+    for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {
+      wchar_t buf[2048];
+      DWORD size = sizeof buf;
+      if (RegGetValueW(hive, fs::u8path(key).wstring().c_str(), L"InstallLocation", RRF_RT_REG_SZ | view, nullptr, buf, &size) != ERROR_SUCCESS) continue;
+      if (same_dir(fs::path(buf), fs::u8path(dir))) return hive == HKEY_CURRENT_USER ? "/CURRENTUSER" : "/ALLUSERS";
+    }
+  }
+  return nullptr;
+}
+#else
+const char* registered_scope() { return nullptr; }
 #endif
 
 Installed install_update(const std::string& download) {

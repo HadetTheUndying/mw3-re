@@ -1944,6 +1944,18 @@ all users (the old AppId, above) is still taken over from a just-me Setup, throu
 Setup's log (`SetupLogging`, `%TEMP%\Setup Log <date>.txt`, or `/LOG=<file>`). A failure while installing rolls back
 before any of this runs, so a working launcher stays in the old place, and the log says why.
 
+**Pins (2026-11-30).** The Setup can point only the pins of the account it runs as. One started by another
+account's administrator (over the shoulder) leaves the starting user's pins alone, so a launcher that moved between
+Program Files and `AppData\Local\Programs` has pins going to the removed copy. At each start, the launcher that
+is the Setup's registered install (`sdlfe::registered_scope`, the same check the self-update uses) looks at the
+user's taskbar pins (`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`). A pin to an
+`mw3launcher.exe` that no longer exists, and isn't this one, now goes here: its target, its working folder, and its
+icon when the icon was the old program's (`sdlfe::pins`, `launcher_pins.cpp`). A pin to a copy that still exists,
+or to a game, is left alone. A portable or development copy never changes pins. Neither does a twin (a stand-in
+`MW3_LAUNCHER_APP_ID`): it looks only in `MW3_PINS_DIR`, a check's folder. Tests:
+`launcher_pins_to_a_missing_launcher_only` (the rule) and, on Windows, `launcher_pins_repointed_on_windows`
+(real shortcut files in a scratch folder, and the folder a twin looks in).
+
 **The portable copy** (the zip, `MW3-Rebuild-<v>-win64.zip`, its top folder `BattleTech` from 2.3.0): a copy
 with no `unins*.exe` beside it updates from the zip, not the Setup (`sdlfe::portable_copy`,
 `sdlfe::self_asset`, `sdlfe::install_portable`). The zip is unpacked beside the program

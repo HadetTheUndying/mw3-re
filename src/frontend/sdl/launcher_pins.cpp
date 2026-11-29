@@ -1,0 +1,113 @@
+#include "frontend/sdl/launcher_pins.h"
+
+#if defined(_WIN32)
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#endif
+
+namespace sdlfe::pins {
+
+namespace {
+// Windows paths compare without case (ASCII is enough: the program's own name and the folders a Setup picks).
+std::string lower(std::string s) {
+  for (char& c : s)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return s;
+}
+std::string slashes(std::string s) {
+  for (char& c : s)
+    if (c == '/') c = '\\';
+  return s;
+}
+}  // namespace
+
+bool needs_repoint(const std::string& target, bool target_exists, const std::string& own_exe) {
+  if (target.empty() || own_exe.empty() || target_exists) return false;
+  const std::string t = lower(slashes(target));
+  const size_t cut = t.find_last_of('\\');
+  if ((cut == std::string::npos ? t : t.substr(cut + 1)) != "mw3launcher.exe") return false;
+  return t != lower(slashes(own_exe));
+}
+
+#if defined(_WIN32)
+namespace fs = std::filesystem;
+namespace {
+std::string narrow(const wchar_t* w) { return fs::path(w).u8string(); }
+
+// One shortcut: repointed when needs_repoint. Never Resolve: it would search the disk for a moved target itself.
+bool repoint_one(const fs::path& lnk, const std::string& own_exe) {
+  IShellLinkW* link = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&link))))
+    return false;
+  bool changed = false;
+  IPersistFile* file = nullptr;
+  if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
+    wchar_t target[MAX_PATH * 4] = {};
+    wchar_t icon[MAX_PATH * 4] = {};
+    int icon_index = 0;
+    if (SUCCEEDED(file->Load(lnk.wstring().c_str(), STGM_READWRITE)) &&
+        SUCCEEDED(link->GetPath(target, MAX_PATH * 4, nullptr, 0))) {
+      std::error_code ec;
+      const std::string old = narrow(target);
+      if (needs_repoint(old, fs::exists(fs::path(target), ec), own_exe)) {
+        const fs::path to = fs::u8path(own_exe);
+        link->SetPath(to.wstring().c_str());
+        link->SetWorkingDirectory(to.parent_path().wstring().c_str());
+        if (SUCCEEDED(link->GetIconLocation(icon, MAX_PATH * 4, &icon_index)) && lower(narrow(icon)) == lower(old))
+          link->SetIconLocation(to.wstring().c_str(), icon_index);
+        changed = SUCCEEDED(file->Save(nullptr, TRUE));
+        std::printf("mw3: launcher: taskbar pin %s %s (it went to %s, which is gone)\n", lnk.filename().u8string().c_str(),
+                    changed ? "now goes to this launcher" : "could not be changed", old.c_str());
+      }
+    }
+    file->Release();
+  }
+  link->Release();
+  return changed;
+}
+}  // namespace
+
+int repoint_missing(const std::string& dir, const std::string& own_exe) {
+  std::error_code ec;
+  const fs::path folder = fs::u8path(dir);
+  if (dir.empty() || !fs::is_directory(folder, ec)) return 0;
+  // COM may be up already (SDL, another apartment): then used as it is, and left up.
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  int n = 0;
+  for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code ec2;
+    if (lower(it->path().extension().u8string()) == ".lnk" && it->is_regular_file(ec2) && repoint_one(it->path(), own_exe)) ++n;
+  }
+  if (SUCCEEDED(init)) CoUninitialize();
+  return n;
+}
+
+std::string start_dir() {
+  if (const char* d = std::getenv("MW3_PINS_DIR")) return d;
+  if (const char* id = std::getenv("MW3_LAUNCHER_APP_ID"); id && *id) return std::string();  // a twin: no real pins
+  PWSTR roaming = nullptr;
+  std::string dir;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)))
+    dir = (fs::path(roaming) / L"Microsoft" / L"Internet Explorer" / L"Quick Launch" / L"User Pinned" / L"TaskBar").u8string();
+  CoTaskMemFree(roaming);
+  return dir;
+}
+#else
+int repoint_missing(const std::string&, const std::string&) { return 0; }
+std::string start_dir() { return std::string(); }
+#endif
+
+}  // namespace sdlfe::pins

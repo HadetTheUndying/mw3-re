@@ -20,6 +20,7 @@
 #include "frontend/sdl/launcher_folder.h"
 #include "frontend/sdl/launcher.h"
 #include "frontend/sdl/launcher_own.h"
+#include "frontend/sdl/launcher_pins.h"
 #include "frontend/sdl/run_log.h"
 #include "frontend/sdl/sdl_child.h"
 #include "frontend/sdl/sdl_update.h"  // clear_update_leftovers
@@ -168,6 +169,15 @@ int main(int argc, char** argv) {
     run_log.open(o.write_dir, "mw3launcher");
   sdlfe::own::repair_old_names(o.write_dir);
   sdlfe::clear_update_leftovers();  // a portable copy's files its last update replaced (sdl_update.h)
+#if defined(_WIN32)
+  // The player's taskbar pins to a launcher copy that is gone, pointed here: only by the Setup's registered install,
+  // so a portable or development copy never takes them (launcher_pins.h).
+  if (sdlfe::registered_scope()) {
+    wchar_t self[4096];
+    const DWORD len = GetModuleFileNameW(nullptr, self, 4096);
+    if (len > 0 && len < 4096) sdlfe::pins::repoint_missing(sdlfe::pins::start_dir(), fs::path(std::wstring(self, len)).u8string());
+  }
+#endif
   std::printf("mw3launcher (MechWarrior 3 rebuild) %s, write dir %s\n", MW3_VERSION, o.write_dir.c_str());
   if (after_update) std::printf("mw3: launcher: update: now %s, opened again by its Setup\n", MW3_VERSION);
   if (update_env_given) std::printf("mw3: launcher: %s from whatever started it not passed on\n", sdlfe::kUpdateAvailableEnv);
