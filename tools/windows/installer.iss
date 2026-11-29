@@ -185,7 +185,7 @@ begin
   Notes := Notes + S;
 end;
 
-{ The launcher's own update asked to be opened again (/RELAUNCH, sdl_update.cpp), in a silent run only. }
+// The launcher's own update asked to be opened again (/RELAUNCH, sdl_update.cpp), in a silent run only.
 function RelaunchAsked: Boolean;
 var
   I: Integer;
@@ -196,11 +196,11 @@ begin
     if CompareText(ParamStr(I), '/RELAUNCH') = 0 then Result := True;
 end;
 
-{ Started by a launcher's own update (2026-11-29): this Setup run from the folder every launcher downloads its
-  update into, %TEMP%\{#UpdateFolder}, with this AppId already installed. A player never opens a Setup there, so
-  its pages are skipped and the install goes to the copy's own folder and scope; the launcher opens again at the end.
-  A launcher from 2.3.1 asks for this itself (/SILENT /RELAUNCH); this covers 2.3.0 and older, which start the
-  Setup with no arguments. Run from anywhere else (Downloads), every page shows. }
+// Started by a launcher's own update (2026-11-29): this Setup run from the folder every launcher downloads its
+// update into, %TEMP%\{#UpdateFolder}, with this AppId already installed. A player never opens a Setup there, so
+// its pages are skipped and the install goes to the copy's own folder and scope; the launcher opens again at the end.
+// A launcher from 2.3.1 asks for this itself (/SILENT /RELAUNCH); this covers 2.3.0 and older, which start the
+// Setup with no arguments. Run from anywhere else (Downloads), every page shows.
 var
   LauncherUpdateKnown, LauncherUpdateIs: Boolean;
 function LauncherUpdate(): Boolean;
@@ -552,11 +552,11 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = wpFinished) and (Notes <> '') then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + Notes;
-  { A launcher's update: a page shown anyway (one ShouldSkipPage is not asked about) and the last one go on by
-    themselves, the last with its Launch box ticked, so the launcher opens again. }
+  // A launcher's update: a page shown anyway (one ShouldSkipPage is not asked about) and the last one go on by
+  // themselves, the last with its Launch box ticked, so the launcher opens again.
   if LauncherUpdate() and not WizardSilent and (CurPageID <> wpInstalling) then begin
     Say('a launcher''s update: page ' + IntToStr(CurPageID) + ' goes on by itself');
-    { Posted, not called: a click made inside a page change (the next page's, nested in this one's) is ignored. }
-    PostMessage(WizardForm.NextButton.Handle, $00F5 { BM_CLICK }, 0, 0);
+    // Posted, not called: a click made inside a page change (the next page's, nested in this one's) is ignored.
+    PostMessage(WizardForm.NextButton.Handle, $00F5, 0, 0);  // BM_CLICK
   end;
 end;
