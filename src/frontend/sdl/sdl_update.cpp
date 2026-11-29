@@ -574,9 +574,10 @@ std::string keep_appimage_from_children() {
   return names;
 }
 
-ChildEnv::ChildEnv(SDL_PropertiesID props, const std::string& bin) {
+ChildEnv::ChildEnv(SDL_PropertiesID props, const std::string& bin, const std::string& update_tag) {
   const char* dir = std::getenv("APPDIR");  // this process's own, kept
-  if (g_appimage_vars.empty() || !dir || !*dir || bin.rfind(std::string(dir) + "/", 0) != 0) return;
+  const bool own_mount = !g_appimage_vars.empty() && dir && *dir && bin.rfind(std::string(dir) + "/", 0) == 0;
+  if (!own_mount && update_tag.empty()) return;
   env = SDL_CreateEnvironment(false);
   char** all = SDL_GetEnvironmentVariables(SDL_GetEnvironment());  // as the others get it (MW3_LAUNCHER_WATCHES too)
   for (char** v = all; env && v && *v; ++v) {
@@ -585,7 +586,9 @@ ChildEnv::ChildEnv(SDL_PropertiesID props, const std::string& bin) {
     if (eq != std::string::npos) SDL_SetEnvironmentVariable(env, kv.substr(0, eq).c_str(), kv.c_str() + eq + 1, true);
   }
   SDL_free(all);
-  for (const auto& [name, value] : g_appimage_vars) SDL_SetEnvironmentVariable(env, name.c_str(), value.c_str(), true);
+  if (own_mount)
+    for (const auto& [name, value] : g_appimage_vars) SDL_SetEnvironmentVariable(env, name.c_str(), value.c_str(), true);
+  if (env && !update_tag.empty()) SDL_SetEnvironmentVariable(env, kUpdateAvailableEnv, update_tag.c_str(), true);
   if (env) SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
 }
 

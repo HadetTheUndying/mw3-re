@@ -1362,6 +1362,18 @@ up.
   only for a game run from this AppImage's own mount, the one case where the launcher shows the crash box; otherwise
   it is unset. FIX (bug): it was set to "", which the games read as set (`getenv` non-null), so a game run from its
   own folder crashed with no box from either program. Test: `sdl_program_launcher_tells_its_games_it_started_them`.
+- A game's update, said to it (2026-11-29, launcher 2.3.1): a game this launcher installed is started with
+  `RE_UPDATE_AVAILABLE=<full tag>` when this run's check found a newer release of it (its card's UPDATE). re-setup-kit's
+  in-game corner then shows UPDATE AVAILABLE and sends the player back here (the kit takes it only under `RE_LAUNCHER`,
+  only for that game's own tag prefix, only when newer). Nothing is given for a game that is up to date, whose check
+  failed or has not answered yet, one beside the launcher (not its to update), or one with no release tag. A value
+  given to the launcher itself never reaches a game: it is unset at the start and logged as not passed on. Logged per
+  start: `RE_UPDATE_AVAILABLE=<tag> for its start`. Test: `sdl_program_launcher_tells_a_game_its_update` (an
+  installed Inception, newer and current; breaks caught: the tag given whatever the check found, the inherited value
+  kept).
+- On Windows, a code page other than UTF-8 is said once at the start (re-setup-kit's `code_page_note()`: Windows
+  before 10 version 1903 ignores the manifest's UTF-8 setting, and a folder or file name outside the code page, such
+  as the user's own name, will not work). Nothing is logged on UTF-8 or off Windows.
 - A kit game's output (2026-11-28): its stdout and stderr go to `<key>-output.log` in the launcher's data folder
   (replaced each start; until then the game inherited the launcher's own log). When it exits, its last 40 lines are
   copied into mw3launcher.log after "<game>'s last lines (<file>):". A non-zero exit within 10 s of its start

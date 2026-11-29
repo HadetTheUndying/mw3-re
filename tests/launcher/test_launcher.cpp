@@ -869,6 +869,81 @@ TEST(sdl_program_launcher_splits_play_with_its_update) {
   EXPECT(line.find("MECHWARRIOR 3 UPDATE") == std::string::npos);  // beside this program: no update of its own
 }
 
+// RE_UPDATE_AVAILABLE (2026-11-29, re-setup-kit's game_menu.h): a game the launcher installed is started with the
+// full tag of the newer release this run found for it (its card's UPDATE), and nothing when it is up to date. One
+// given to the launcher itself never reaches a game, MechWarrior 3 beside it (not its to update) included. Inception
+// as the game (a kit game installed in the family folder), pressed once its check has answered.
+TEST(sdl_program_launcher_tells_a_game_its_update) {
+  namespace fs = std::filesystem;
+#if defined(__APPLE__)
+  const std::string tail = "-mac.dmg";
+#else
+  const std::string tail = "-x86_64.AppImage";
+#endif
+  struct Case {
+    const char *name, *installed, *newest, *said, *want;
+  };
+  for (const Case& c : {Case{"newer", "chi-v0.1.0", "chi-v0.2.0", "Inception Rebuild 0.2.0 is out", "chi-v0.2.0"},
+                        Case{"current", "chi-v0.2.0", "chi-v0.2.0", "Inception Rebuild 0.2.0 is the newest", ""}}) {
+    const std::string name = std::string("launcher_update_env_") + c.name, d = std::string(MW3_TEST_TMP) + "/" + name;
+    std::vector<std::thread> feeds;
+    const LauncherRun r = run_launcher_with(
+        name, "exit 0", nullptr,
+        {{"MW3_GAMES_API", "file://" + d + "/api/{repo}.json"}, {"MW3_GAMES_DIR", d + "/games"}, {"MW3_USUAL_FOLDER", d + "/home"},
+         {"MW3_LAUNCHER_FRAMES", "400"}, {"MW3_LAUNCHER_PRESS", "INCEPTION ORIGINAL"}, {"MW3_LAUNCHER_PRESS_WHEN", d + "/go"},
+         {"RE_UPDATE_AVAILABLE", "v99.0.0"}, {"TEST_ENV_DUMP", d + "/mw3-env"}},
+        [&](const std::string& dir) {
+          fs::create_directories(dir + "/games/chi"), fs::create_directories(dir + "/api"), fs::create_directories(dir + "/wd/music");
+          fs::create_directories(dir + "/home");
+          std::ofstream(dir + "/wd/music/track02.wav") << "x";
+          const std::string bin = dir + "/games/chi/chi";
+          std::ofstream(bin) << "#!/bin/sh\nif [ \"$1\" = --status ]; then echo '{\"kit\": 1, \"game\": \"inception\", \"version\": \""
+                             << std::string(c.installed).substr(5) << "\", \"files\": {\"state\": \"ready\", \"where\": \"" << dir
+                             << "/games/chi\"}, \"first_run\": {\"pending\": []}, \"needs\": []}'; exit 0; fi\nenv > \"" << dir << "/game-env\"\nexit 0\n";
+          fs::permissions(bin, fs::perms::owner_all);
+          std::ofstream(dir + "/games/chi/rebuild-game.txt") << "# x\ngame=chi\ntag=" << c.installed << "\nfile=x\nsha256=x\nfrom=github\n";
+          for (const char* repo : {"mech3-re", "mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-remake-re"}) std::ofstream(dir + "/api/" + repo + ".json") << "[]";
+          std::ofstream(dir + "/api/inception-re.json")
+              << "[{\"tag_name\": \"" << c.newest << "\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"CHI-Rebuild-"
+              << c.newest << tail << "\", \"size\": 1000, \"browser_download_url\": \"file://" << dir << "/x\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, "
+              << "\"browser_download_url\": \"file://" << dir << "/s\"}]}]";
+          feeds.emplace_back([dir, c] {  // PLAY once the check has answered
+            for (int i = 0; i < 400; ++i) {
+              std::ifstream f(dir + "/launcher.log");
+              const std::string log((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+              if (has(log, c.said)) break;
+              std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            std::ofstream(dir + "/go") << "x";
+          });
+        },
+        false);
+    for (std::thread& th : feeds) th.join();
+    std::ifstream f(d + "/game-env");
+    const std::string env((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const size_t at = env.find("\nRE_UPDATE_AVAILABLE=");
+    const std::string got = at == std::string::npos ? "" : env.substr(at + 21, env.find('\n', at + 1) - at - 21);
+    int mw3_calls = 0, mw3_told = 0;  // MechWarrior 3 beside it: its --status calls
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(d, ec))
+      if (e.path().filename().string().rfind("mw3-env.", 0) == 0) {
+        std::ifstream m(e.path());
+        const std::string s((std::istreambuf_iterator<char>(m)), std::istreambuf_iterator<char>());
+        ++mw3_calls, mw3_told += s.find("\nRE_UPDATE_AVAILABLE=") != std::string::npos;
+      }
+    std::printf("  %s: started %s, given \"%s\"; mw3 %d calls, %d given one\n", c.name, env.empty() ? "no" : "yes", got.c_str(), mw3_calls, mw3_told);
+    if (got != c.want || env.empty())  // what it did, for the failure
+      for (size_t s = 0, e; (e = r.log.find('\n', s)) != std::string::npos; s = e + 1)
+        if (const std::string l = r.log.substr(s, e - s); l.find("chi") != std::string::npos || l.find("INCEPTION") != std::string::npos || l.find("press") != std::string::npos)
+          std::printf("    | %s\n", l.c_str());
+    EXPECT(r.exited && !env.empty());
+    EXPECT(got == c.want);
+    EXPECT(mw3_calls >= 1 && mw3_told == 0);
+    EXPECT(has(r.log, "launcher: RE_UPDATE_AVAILABLE from whatever started it not passed on"));
+    EXPECT(has(r.log, (std::string("RE_UPDATE_AVAILABLE=") + c.want + " for its start").c_str()) == (*c.want != 0));
+  }
+}
+
 // CHECK FOR UPDATES on a launcher left open (2026-11-24): everything asked again in place. The launcher's and Pirate's
 // Moon's lists have nothing new at the start, then (before the press) something: the start finds nothing, the button finds both, the panel gets its UPDATE, and the box offers the launcher or all of it. UPDATE ALL
 // takes the games first (here a download that is not there: it stops, the launcher not touched).

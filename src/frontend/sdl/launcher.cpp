@@ -703,6 +703,20 @@ class Launcher {
   enum Source { kNoCopy, kBeside, kOwnCopy, kLinked } source_[upgrades::update::kMaxGames] = {};
   std::string linked_[upgrades::update::kMaxGames], linked_tag_[upgrades::update::kMaxGames];
   std::string tag_of(int i) const { return source_[i] == kOwnCopy ? installed_[i].tag : source_[i] == kLinked ? linked_tag_[i] : std::string(); }
+  // Game i's RE_UPDATE_AVAILABLE (2026-11-29): the newer release this run's check found for the copy it installed
+  // (the card's UPDATE), its full tag. "" for one up to date, one whose check failed or was not made, one beside this
+  // launcher (not its to update), and one with no release tag (a build of its own).
+  // The same, logged as it is given to the game's start.
+  std::string say_update(int i) const {
+    const std::string tag = update_available(i);
+    if (!tag.empty()) std::printf("mw3: launcher: %s=%s for its start\n", sdlfe::kUpdateAvailableEnv, tag.c_str());
+    return tag;
+  }
+  std::string update_available(int i) const {
+    if (!games_on_ || beside_[i] || tag_of(i).empty()) return {};
+    if (checks_[i].kind != upgrades::update::GameCheck::kNewer || checks_[i].release.tag.empty()) return {};
+    return checks_[i].release.tag;
+  }
   std::string record_folder(int i);  // where game i's program records itself (sdl_games.h kProgramRecord); "" not known
   void find_link(int i);
   void link_picked(const std::string& path);
@@ -2278,7 +2292,7 @@ void Launcher::run_mw1_remake() {
   {
     const SDL_PropertiesID props = SDL_CreateProperties();  // SDL_CreateProcess(raw, false), with its environment
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, raw.data());
-    const sdlfe::ChildEnv own(props, args.front());
+    const sdlfe::ChildEnv own(props, args.front(), say_update(static_cast<int>(upgrades::update::Game::kMw1)));
     p = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
   }
@@ -2557,7 +2571,7 @@ void Launcher::run_kit(int i, bool set_up) {
   }
   SDL_Process* p = nullptr;
   {
-    const sdlfe::ChildEnv own(props, bin);
+    const sdlfe::ChildEnv own(props, bin, say_update(i));
     p = SDL_CreateProcessWithProperties(props);
   }
   SDL_DestroyProperties(props);
@@ -2854,7 +2868,7 @@ void Launcher::start_game(bool pm) {
   if (run.mount) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", "1", true);
   else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES");
   {
-    const sdlfe::ChildEnv own(props, args.front());
+    const sdlfe::ChildEnv own(props, args.front(), say_update(static_cast<int>(pm ? upgrades::update::Game::kPm : upgrades::update::Game::kMw3)));
     run.p = SDL_CreateProcessWithProperties(props);
   }
   SDL_DestroyProperties(props);

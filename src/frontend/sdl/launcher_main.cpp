@@ -23,6 +23,7 @@
 #include "frontend/sdl/run_log.h"
 #include "frontend/sdl/sdl_child.h"
 #include "frontend/sdl/sdl_update.h"  // clear_update_leftovers
+#include "rekit/code_page.h"
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -111,6 +112,10 @@ int main(int argc, char** argv) {
   // check or prompt of the game's own, no setup hint; 2026-11-28, no launcher had set it). SDL's environment, which
   // the programs get; this process reads none of the kit's RE_LAUNCHER checks.
   SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "RE_LAUNCHER", *MW3_VERSION ? MW3_VERSION : "1", true);
+  // A game's RE_UPDATE_AVAILABLE is this launcher's find for that game alone, set on its own start (ChildEnv): never one
+  // this process was given.
+  const bool update_env_given = SDL_getenv(sdlfe::kUpdateAvailableEnv) != nullptr;
+  SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), sdlfe::kUpdateAvailableEnv);
   sdlfe::LauncherOptions o;
   bool windowed = false, window_given = false, hidden_log = false, after_update = false;
   for (int i = 1; i < argc; ++i) {
@@ -165,6 +170,9 @@ int main(int argc, char** argv) {
   sdlfe::clear_update_leftovers();  // a portable copy's files its last update replaced (sdl_update.h)
   std::printf("mw3launcher (MechWarrior 3 rebuild) %s, write dir %s\n", MW3_VERSION, o.write_dir.c_str());
   if (after_update) std::printf("mw3: launcher: update: now %s, opened again by its Setup\n", MW3_VERSION);
+  if (update_env_given) std::printf("mw3: launcher: %s from whatever started it not passed on\n", sdlfe::kUpdateAvailableEnv);
+  // Windows before 10 version 1903 ignores the manifest's UTF-8 code page: said once (re-setup-kit's code_page.h).
+  if (const std::string note = rekit::code_page_note(); !note.empty()) std::printf("mw3: launcher: %s\n", note.c_str());
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install("mw3launcher", o.write_dir + "/mw3launcher.log", true);
   if (!appimage_kept.empty()) std::printf("mw3: launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).

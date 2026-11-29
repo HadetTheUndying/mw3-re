@@ -159,8 +159,11 @@ int run_program(const std::vector<std::string>& args, int seconds, std::string* 
 std::string keep_appimage_from_children();
 // A program inside this AppImage's own mount (MechWarrior 3 alone's AppImage: mw3 beside this launcher) is that
 // AppImage: it gets them back. On `props` while this lives.
+// `update_tag` (2026-11-29, a game's start): the newer release this launcher found for it, as RE_UPDATE_AVAILABLE=<tag>
+// (re-setup-kit's game_menu.h: the game's corner shows UPDATE AVAILABLE and sends the player here); "" sets none.
+constexpr const char* kUpdateAvailableEnv = "RE_UPDATE_AVAILABLE";
 struct ChildEnv {
-  ChildEnv(SDL_PropertiesID props, const std::string& bin);
+  ChildEnv(SDL_PropertiesID props, const std::string& bin, const std::string& update_tag = std::string());
   ~ChildEnv();
   ChildEnv(const ChildEnv&) = delete;
   ChildEnv& operator=(const ChildEnv&) = delete;
