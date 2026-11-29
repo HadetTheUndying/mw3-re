@@ -260,6 +260,10 @@ fi
 [ -x "$APP/Contents/MacOS/mw3launcher" ] || { echo "no mw3launcher in the app" >&2; exit 1; }
 for p in mw3 mw3pm mw1 mw3import; do [ ! -e "$APP/Contents/MacOS/$p" ] || { echo "$p in the launcher's app" >&2; exit 1; }; done
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")" = mw3launcher ] || { echo "the app does not start the launcher" >&2; exit 1; }
+# Notarizing: the app's own ticket stapled before it goes into the DMG (2026-11-29, 2.3.1: until then only the DMG
+# and the copy left in dist were stapled, so the app a player dragged out asked Apple online at its first open).
+# Nothing may start the app before this: a launched bundle cannot be stapled (stapler error 73).
+if [ "$NOTARIZE" = 1 ]; then "$SIGNER" notarize "$APP"; fi
 
 # The DMG: the app and a link to Applications, compressed, signed.
 DMG="$OUT/BattleTech-Launcher-$VER-mac.dmg"
@@ -274,6 +278,16 @@ hdiutil create -volname "$NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/de
 
 # The DMG signed; when notarizing, its ticket stapled to it and to the app here, Gatekeeper's verdict on both, and
 # a rejection stops the build with Apple's log (the kit's script).
-"$SIGNER" dmg "$DMG" "$APP"
+"$SIGNER" dmg "$DMG"
+# The app as a player gets it, inside the DMG: its own ticket there.
+if [ "$NOTARIZE" = 1 ]; then
+  MNT=$(mktemp -d)
+  hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" >/dev/null
+  ok=0; xcrun stapler validate "$MNT/$(basename "$APP")" >/dev/null && ok=1
+  hdiutil detach "$MNT" >/dev/null || hdiutil detach -force "$MNT" >/dev/null
+  rmdir "$MNT" 2>/dev/null || true
+  [ "$ok" = 1 ] || { echo "the app inside the DMG carries no stapled ticket" >&2; exit 1; }
+  echo "the app inside the DMG: its ticket stapled"
+fi
 echo "App: $APP"
 echo "DMG: $DMG"
