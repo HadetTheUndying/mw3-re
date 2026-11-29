@@ -698,6 +698,7 @@ class Launcher {
   bool uninstall_files_ = false;  // the running UNINSTALL takes the game files too
   bool page_confirm_ = false;    // its UNINSTALL asked: the confirm in its place
   bool remove_linked_ = false;   // ... of the linked copy, not the launcher's
+  bool asked_update_ = false;    // the running UPDATE is the game's own (--update, G3): a linked copy updated in place
   sdlfe::games::Removal removal_[upgrades::update::kMaxGames];  // how the linked copy would go (open_game_page)
   std::vector<UiPanel> rows_;    // the page's rows
   // WHAT'S NEW (2.2.0, docs/launcher.md, A game's page): the page's tab; each game's notes (its check's, else the
@@ -1822,6 +1823,13 @@ void Launcher::ask_place(int i) {
   }
 }
 
+// How long a game's handed-over update is waited for (G3: 10 minutes); MW3_LAUNCHER_UPDATE_WAIT (checks): shorter.
+int update_wait_seconds() {
+  const char* e = SDL_getenv("MW3_LAUNCHER_UPDATE_WAIT");
+  const int s = e && *e ? std::atoi(e) : 0;
+  return s > 0 && s < 600 ? s : 600;
+}
+
 void Launcher::install_game_now(int i) {
   using namespace upgrades::update;
   if (i < 0 || i >= upgrades::update::game_count() || work_ || checks_[i].kind != GameCheck::kNewer) return;
@@ -1833,11 +1841,16 @@ void Launcher::install_game_now(int i) {
   }
   const Game g = upgrades::update::game_at(i);
   const bool update = !game_bin(i).empty();
+  // A linked copy (its Setup's, one the player unpacked) whose status says it answers --update (re-setup-kit G3,
+  // 2026-11-28): updated in place by the game itself, which checks the tag and counts it; else, as before, the
+  // release goes into the launcher's folder and takes over from it.
+  const bool asks = update && source_[i] == kLinked && kit_known_[i] && kit_status_[i].update >= rekit::kServedUpdate;
+  asked_update_ = asks;
   work_ = std::make_unique<Work>();
   work_->kind = Work::kGameInstall;
   auto done = game_done_ = std::make_shared<sdlfe::games::Done>();
   const Release r = checks_[i].release;
-  count_from_ = update ? tag_of(i) : std::string(), count_to_ = update ? r.tag : std::string();  // an install counts nothing
+  count_from_ = update && !asks ? tag_of(i) : std::string(), count_to_ = update && !asks ? r.tag : std::string();  // an install counts nothing
   if (std::string& was = seen(game_info(g).key); update && was.empty() && !tag_of(i).empty()) was = tag_of(i), write_seen();  // WHAT'S NEW lands after it
   const std::string root = place_game_ == i ? (place_.empty() ? games_root_ : place_) : game_root(i);
   work_game_ = i;
@@ -1850,9 +1863,14 @@ void Launcher::install_game_now(int i) {
   }
   work_->job_key = std::string("game:") + game_info(g).key;
   Work* w = work_.get();
-  work_->start(title, [done, g, r, root, w](const own::ProgressFn& f) {
+  const std::string bin = asks ? game_bin(i) : std::string();
+  const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
+  if (asks) std::printf("mw3: launcher: games: %s: the linked copy updates itself (its status serves --update)\n", game_info(g).key);
+  work_->start(title, [done, g, r, root, w, asks, bin, more](const own::ProgressFn& f) {
     const sdlfe::games::Meter m = w->meter();
-    *done = sdlfe::games::install_release(root, g, r, [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); }, &m);
+    const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
+    *done = asks ? sdlfe::games::ask_update(bin, g, r.tag, more, progress, update_wait_seconds())
+                 : sdlfe::games::install_release(root, g, r, progress, &m);
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
     return res;
@@ -2760,7 +2778,10 @@ void Launcher::start_game(bool pm) {
   // program's instead (watch_game), which stays for an AppImage.
   // A game the launcher installed runs from its own folder: nothing to wait for (sdl_games.h).
   run.mount = sdlfe::games::in_own_mount(args.front());
-  SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", run.mount ? "1" : "", true);
+  // FIX (bug), 2026-11-28: unset, not "", when it does not watch: the games test the name alone (getenv non-null), and
+  // "" reached them as set, so a game run from its own folder crashed with no box from either program.
+  if (run.mount) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", "1", true);
+  else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES");
   {
     const sdlfe::ChildEnv own(props, args.front());
     run.p = SDL_CreateProcessWithProperties(props);
@@ -4397,6 +4418,13 @@ void Launcher::finish_work() {
       count_update("update", upgrades::update::game_info(game_done_->game).key, upgrades::update::game_version(count_from_),
                    upgrades::update::game_version(count_to_), game_done_->github);
     count_from_.clear(), count_to_.clear();
+    if (std::exchange(asked_update_, false) && game_done_) {  // the game's own: its linked copy read again (version, card)
+      resolve_game(static_cast<int>(game_done_->game), true);
+      layout();
+      if (!r.ok) update_queue_.clear(), update_queue_self_ = false;
+      next_update();
+      return;
+    }
     if (r.ok && game_done_) {
       const int g = static_cast<int>(game_done_->game);
       const bool first = !has_installed_[g] && work_game_ == g;  // a card's DOWNLOAD: not an UPDATE, not a file of the player's
@@ -5264,7 +5292,10 @@ LauncherChoice Launcher::run() {
     }
     mouse_steps();
     ++frames_, draw_ms_ += ms(ta, tb), present_ms_ += ms(tb, tc);
-    if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking()) done_ = true;  // MW3_LAUNCHER_FRAMES (checks)
+    // MW3_LAUNCHER_FRAMES (checks): not while MW3_LAUNCHER_GAME_INSTALL's press waits on the games check or its work runs
+    // (2026-11-28: under load a mirror download outlasted 300 frames and the run ended mid-update, nothing installed).
+    const bool pressing = SDL_getenv("MW3_LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && games_check_) || work_ || job_);
+    if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !pressing) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
     // macOS does not hold a present back for a window not on screen (behind a fullscreen game), and at some 950 frames a
     // second its drawables piled up to tens of gigabytes (2026-11-25, docs/launcher.md, Pacing).

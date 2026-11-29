@@ -714,6 +714,32 @@ TEST(sdl_program_launcher_keeps_the_appimage_from_its_games) {
 }
 
 
+// Every program the launcher starts is told so (RE_LAUNCHER, non-empty: re-setup-kit's games then leave updates and
+// the setup hint to the launcher; 2026-11-28, no launcher had set it), its --status as well as its start; and a game
+// run from its own folder (not this AppImage's mount) gets no MW3_LAUNCHER_WATCHES at all: the games read the name
+// alone, and the "" it was given turned their own crash box off while the launcher showed none.
+TEST(sdl_program_launcher_tells_its_games_it_started_them) {
+  const std::string name = "launcher_re_launcher", dir = std::string(MW3_TEST_TMP) + "/" + name;
+  unsetenv("RE_LAUNCHER"), unsetenv("MW3_LAUNCHER_WATCHES");
+  const LauncherRun r = run_launcher_with(name, "READY\nsleep 1", nullptr, {{"TEST_ENV_DUMP", dir + "-env"}});
+  std::error_code ec;
+  int calls = 0, told = 0, play = 0, watched = 0;
+  for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(dir).parent_path(), ec))
+    if (e.path().filename().string().rfind(name + "-env.", 0) == 0) {
+      std::ifstream f(e.path());
+      const std::string c((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      std::filesystem::remove(e.path(), ec);
+      const size_t at = c.find("\nRE_LAUNCHER=");
+      ++calls, told += at != std::string::npos && c.size() > at + 14 && c[at + 14] != '\n';
+      const bool starts = c.rfind("call: --status", 0) != 0 && c.rfind("call: --setup", 0) != 0;
+      play += starts, watched += starts && c.find("\nMW3_LAUNCHER_WATCHES=") != std::string::npos;
+    }
+  std::printf("%d calls, %d told RE_LAUNCHER, %d starts, %d with MW3_LAUNCHER_WATCHES\n", calls, told, play, watched);
+  EXPECT(r.exited && calls >= 2 && play == 1);
+  EXPECT(told == calls);
+  EXPECT(watched == 0);
+}
+
 TEST(sdl_program_launcher_starts_mw3_as_its_own_program) {
   // The first frame at once, then 3 s of play: the launcher stays open beside the game, then quits at its end.
   const LauncherRun r = run_launcher_with("launcher_game", "READY\nsleep 3");
@@ -4094,6 +4120,165 @@ TEST(sdl_games_reads_a_status_among_other_text) {
     EXPECT(ok && s.game == "btech" && s.version == "0.1.0" && s.state == rekit::Status::kReady && s.where == "C:\\Games\\{x}");
   }
   if (!check::failures) fs::remove_all(dir, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+// A linked copy updated by the game itself (re-setup-kit's --update, G3, 2026-11-28): the launcher passes the tag and
+// follows the lines (a log line among them passed over); done in place, refused (the game's words), cancelled (a
+// "cancel" line on its stdin); handed over: the helper's script waited for, never the program started meanwhile,
+// then its --status once (the tag's version, or update_failed's words); a script whose folder is gone counts as
+// finished at once; one still there at the limit says the update did not finish; a line without a helper (an older
+// game) has its --status asked every 2 s.
+TEST(sdl_games_asks_a_linked_copy_to_update_itself) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string dir = std::string(MW3_TEST_TMP) + "/ask_update", bin = dir + "/demo";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  {
+    std::ofstream sh(bin);
+    sh << "#!/bin/sh\nD='" << dir << "'\n"
+       << "if [ \"$1\" = --status ]; then\n"
+          "  echo started >> \"$D/statuses\"; [ -f \"$D/helper.cmd\" ] && echo 'during the hand-over' >> \"$D/statuses\"\n"
+          "  v=$(cat \"$D/ver\"); f=$(cat \"$D/failed\" 2>/dev/null)\n"
+          "  printf '{\"kit\": 1, \"game\": \"demo\", \"version\": \"%s\", \"files\": {\"state\": \"ready\", \"where\": \"/x\"}, "
+          "\"first_run\": {\"pending\": []}, \"needs\": [], \"update\": 1%s}\\n' \"$v\" \"${f:+, \\\"update_failed\\\": \\\"$f\\\"}\"\n"
+          "  exit 0\nfi\n"
+          "printf '%s\\n' \"$@\" > \"$D/args\"\n"
+          "echo 'rekit: update: a log line on stdout'\n"
+          "printf '{\"done\": false, \"step\": \"download\", \"fraction\": 0.500000, \"got\": 10, \"words\": \"Downloading the update\"}\\n'\n"
+          "H=\"$D/helper.cmd\"\n"
+          "case $(cat \"$D/mode\") in\n"
+          "  inplace) echo 1.4.0 > \"$D/ver\"; printf '{\"done\": true, \"ok\": true, \"version\": \"1.4.0\"}\\n';;\n"
+          "  refused) printf '{\"done\": true, \"ok\": false, \"why\": \"This copy is up to date: there is no newer version to install.\"}\\n'; exit 2;;\n"
+          "  cancel) read line; [ \"$line\" = cancel ] && printf '{\"done\": true, \"ok\": false, \"cancelled\": true}\\n'; exit 1;;\n"
+          "  helper) : > \"$H\"; ( sleep 2; echo 1.4.0 > \"$D/ver\"; rm -f \"$H\" ) >/dev/null 2>&1 &\n"
+          "          printf '{\"done\": true, \"ok\": true, \"pending\": \"folder\", \"helper\": \"%s\"}\\n' \"$H\";;\n"
+          "  failed) : > \"$H\"; ( sleep 2; echo 'The update did not finish: the old copy could not be replaced.' > \"$D/failed\"; rm -f \"$H\" ) >/dev/null 2>&1 &\n"
+          "          printf '{\"done\": true, \"ok\": true, \"pending\": \"setup\", \"helper\": \"%s\"}\\n' \"$H\";;\n"
+          "  gone) echo 1.4.0 > \"$D/ver\"; printf '{\"done\": true, \"ok\": true, \"pending\": \"setup\", \"helper\": \"%s\"}\\n' \"$D/no folder/rekit-update.cmd\";;\n"
+          "  stuck) : > \"$H\"; printf '{\"done\": true, \"ok\": true, \"pending\": \"setup\", \"helper\": \"%s\"}\\n' \"$H\";;\n"
+          "  poll) ( sleep 1; echo 1.4.0 > \"$D/ver\" ) >/dev/null 2>&1 & printf '{\"done\": true, \"ok\": true, \"pending\": \"setup\"}\\n';;\n"
+          "esac\nexit 0\n";
+  }
+  fs::permissions(bin, fs::perms::owner_all);
+  auto put = [&](const char* name, const std::string& text) { std::ofstream(dir + "/" + name) << text << "\n"; };
+  auto read = [&](const char* name) {
+    std::ifstream f(dir + "/" + name);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  };
+  struct Case {
+    const char* mode;
+    bool ok, cancelled;
+    const char* words;
+    double at_least, at_most;  // seconds
+  };
+  const Case cases[] = {
+      {"inplace", true, false, "MechWarrior 3 is updated to 1.4.0.", 0, 2},
+      {"refused", false, false, "This copy is up to date: there is no newer version to install.", 0, 2},
+      {"cancel", false, true, "Canceled.", 0, 3},
+      {"helper", true, false, "MechWarrior 3 is updated to 1.4.0.", 1.5, 6},
+      {"failed", false, false, "The update did not finish: the old copy could not be replaced.", 1.5, 6},
+      {"gone", true, false, "MechWarrior 3 is updated to 1.4.0.", 0, 1.5},
+      {"stuck", false, false, "The update did not finish.", 3, 6},
+      {"poll", true, false, "MechWarrior 3 is updated to 1.4.0.", 1.5, 3.5},
+  };
+  for (const Case& c : cases) {
+    put("mode", c.mode), put("ver", "1.2.0");
+    fs::remove(dir + "/failed", ec), fs::remove(dir + "/helper.cmd", ec), fs::remove(dir + "/statuses", ec);
+    std::string last;
+    int steps = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const sdlfe::games::Done d = sdlfe::games::ask_update(bin, upgrades::update::Game::kMw3, "v1.4.0", {"--write-dir", "/wd"},
+                                                         [&](double, const std::string& w) {
+                                                           last = w, ++steps;
+                                                           return std::string(c.mode) != "cancel";
+                                                         },
+                                                         3);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const std::string statuses = read("statuses");
+    std::printf("ask_update, %s: %s \"%s\" in %.1f s; last step \"%s\"; --status asked %d times%s\n", c.mode, d.ok ? "ok" : d.cancelled ? "cancelled" : "not ok",
+                d.words.c_str(), secs, last.c_str(), static_cast<int>(std::count(statuses.begin(), statuses.end(), '\n')),
+                statuses.find("during") != std::string::npos ? ", during the hand-over" : "");
+    EXPECT(d.ok == c.ok && d.cancelled == c.cancelled && d.words == c.words && secs >= c.at_least && secs <= c.at_most);
+    EXPECT(read("args") == "--update\n--to\nv1.4.0\n--write-dir\n/wd\n" && steps >= 1);
+    EXPECT(!d.ok || d.program == bin);
+    EXPECT(statuses.find("during") == std::string::npos);  // the program is never started while its helper runs
+  }
+  if (!check::failures) fs::remove_all(dir, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+// The card's UPDATE on a linked copy (G3): one whose status says it serves --update is asked to update itself (the
+// tag passed, nothing downloaded or installed by the launcher, no count of its own), then read again at its new
+// version; one whose status does not is updated as before, the release into the launcher's folder.
+TEST(sdl_program_launcher_asks_a_linked_copy_to_update_itself) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string base = std::string(MW3_TEST_TMP) + "/launcher_asks_update";
+  fs::remove_all(base, ec);
+  for (const bool serves : {true, false}) {
+    const std::string dir = base + (serves ? "/serves" : "/older");
+    for (const char* d : {"/api", "/games", "/wd", "/tmp", "/rel", "/linked"}) fs::create_directories(dir + d, ec);
+    for (const char* repo : {"mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(dir + "/api/" + repo + ".json") << "[]";
+    std::ofstream(dir + "/ver") << "0.1.0";
+    const std::string bin = dir + "/linked/btech";
+    {
+      std::ofstream sh(bin);
+      sh << "#!/bin/sh\nR='" << dir << "'\necho \"$*\" >> \"$R/asked\"\ncase \"$1\" in\n"
+         << "--status) echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"'$(cat \"$R/ver\")'\", \"files\": {\"state\": \"ready\", \"where\": \"'\"$R\"'\"}, "
+            "\"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1" << (serves ? ", \"update\": 1" : "") << "}';;\n"
+         << "--update) echo 0.2.0 > \"$R/ver\"; echo '{\"done\": false, \"step\": \"download\", \"fraction\": 0.500000, \"words\": \"Downloading the update\"}'\n"
+            "  echo '{\"done\": true, \"ok\": true, \"version\": \"0.2.0\"}';;\n"
+         << "*) : > \"$R/played\";;\nesac\nexit 0\n";
+    }
+    fs::permissions(bin, fs::perms::owner_all);
+    std::ofstream(dir + "/wd/mw3.cfg") << "link_btech=" << bin << "\n";
+    const std::string pkg = dir + "/rel/BT-btech-v0.2.0-test.zip", body = "not unpacked by this test";
+    std::ofstream(pkg, std::ios::binary) << body;
+    std::ofstream(dir + "/rel/SHA256SUMS") << rekit::sha256_hex(reinterpret_cast<const uint8_t*>(body.data()), body.size()) << "  BT-btech-v0.2.0-test.zip\n";
+    std::ofstream(dir + "/api/battletech-re.json")
+        << "[{\"tag_name\": \"btech-v0.2.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"BT-btech-v0.2.0-test.zip\", "
+           "\"size\": " << body.size() << ", \"browser_download_url\": \"file://" << pkg << "\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, "
+           "\"browser_download_url\": \"file://" << dir << "/rel/SHA256SUMS\"}]}]";
+    std::ofstream(dir + "/catalog.json")
+        << "{\"catalog\": 1, \"revision\": 4, \"families\": [{\"key\": \"bt\", \"name\": \"BattleTech\", \"order\": 4}], \"games\": [{\"key\": \"btech\", "
+           "\"family\": \"bt\", \"order\": 7, \"state\": \"released\", \"name\": \"BattleTech Rebuild\", \"title\": \"BATTLETECH\", \"heading\": "
+           "\"BATTLETECH\", \"button\": \"BATTLETECH\", \"description\": \"A line.\", \"repo\": \"battletech-re\", \"tag_prefix\": \"btech-v\", "
+           "\"program\": \"btech\", \"assets\": {\"windows\": \"BT-{tag}-test.zip\", \"mac\": \"BT-{tag}-test.zip\", \"linux\": \"BT-{tag}-test.zip\"}, "
+           "\"badge\": \"badge_mw3.png\", \"min_launcher\": \"1.5.2\"}]}";
+    const std::vector<std::pair<std::string, std::string>> env{
+        {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/catalog.json"},
+        {"MW3_LAUNCHER_FRAMES", "600"}, {"MW3_LAUNCHER_GAME_INSTALL", "btech"}, {"MW3_NO_IMPORT", "1"}, {"TMPDIR", dir + "/tmp"}, {"MW3_PM_BIN", ""},
+        {"MW3_MW1_BIN", ""}, {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
+    const char* tmp_was = std::getenv("TMPDIR");
+    const std::string tmp_keep = tmp_was ? tmp_was : "";
+    for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
+    const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--window", "640x480", "--nosound", "--hidden"}, dir + "/launcher.log");
+    for (const auto& [k, v] : env) unsetenv(k.c_str());
+    if (tmp_was) setenv("TMPDIR", tmp_keep.c_str(), 1);
+    int status = 0;
+    EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    std::ifstream lf(dir + "/launcher.log");
+    const std::string log((std::istreambuf_iterator<char>(lf)), std::istreambuf_iterator<char>());
+    std::ifstream af(dir + "/asked");
+    const std::string asked((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
+    std::printf("asks update, %s:\n", serves ? "serves --update" : "an older game");
+    for (const char* what : {"games: btech", "updates itself", "updated itself", "is updated to", "count"})
+      for (size_t a = 0; (a = log.find(what, a)) != std::string::npos; ++a) std::printf("    %s\n", log.substr(a, log.find('\n', a) - a).c_str());
+    if (serves) {
+      EXPECT(has(asked, "--update --to btech-v0.2.0") && has(log, "btech: the linked copy updates itself (its status serves --update)"));
+      EXPECT(has(log, ("games: btech: linked 0.2.0 at " + bin).c_str()) || has(log, ("games: btech: linked btech-v0.2.0 at " + bin).c_str()));
+      EXPECT(!has(log, "games: btech now ") && !fs::exists(dir + "/games/BattleTech Rebuild", ec));  // nothing installed by the launcher
+      EXPECT(!has(log, "kind=update"));  // the game counts it, not the launcher
+    } else {
+      EXPECT(!has(asked, "--update") && !has(log, "updates itself"));
+    }
+  }
+  if (!check::failures) fs::remove_all(base, ec);
 }
 #endif
 

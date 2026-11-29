@@ -652,11 +652,17 @@ bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<st
   return true;
 }
 
-bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int seconds,
-               const std::function<bool(const rekit::SetupMessage&)>& progress, rekit::SetupMessage* out,
-               const std::function<void(const rekit::SetupMessage&)>& each) {
-  *out = {};
-  std::vector<const char*> argv{bin.c_str(), "--setup"};
+namespace {
+// A kit game's served command (--setup, --update): `bin <args>` with its stdin and stdout ours, each stdout line to
+// `line` as it comes, `going` asked between reads (false: "cancel" on its stdin, then 30 s to stop before it is ended).
+// `seconds` 0: as long as it takes. False: it did not start.
+struct Followed {
+  bool stopping = false, timed_out = false;
+  int code = 0;
+};
+bool follow(const std::string& bin, const std::vector<std::string>& args, int seconds, const std::function<void(const std::string&)>& line_fn,
+            const std::function<bool()>& going, Followed* f) {
+  std::vector<const char*> argv{bin.c_str()};
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
   SDL_Process* p = nullptr;
@@ -669,15 +675,12 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
     p = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
   }
-  if (!p) return out->summary = std::string("It did not start: ") + SDL_GetError() + ".", false;
+  if (!p) return false;
   SDL_IOStream* io = SDL_GetProcessOutput(p);
   std::string line;
-  bool answered = false, stopping = false, timed_out = false;
   Uint64 until = seconds ? SDL_GetTicks() + static_cast<Uint64>(seconds) * 1000 : 0;
-  rekit::SetupMessage step;
-  int code = 0;
   for (;;) {
-    const bool ended = SDL_WaitProcess(p, false, &code);  // before the read: what it wrote last is still read
+    const bool ended = SDL_WaitProcess(p, false, &f->code);  // before the read: what it wrote last is still read
     size_t got = 0;
     char buf[4096];
     while (io && (got = SDL_ReadIO(io, buf, sizeof buf)) > 0)
@@ -686,32 +689,122 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
           if (line.size() < (1u << 16)) line += buf[i];
           continue;
         }
-        rekit::SetupMessage m;
-        if (rekit::parse_setup_message(line, &m)) {  // a log line among them is passed over
-          if (m.done) *out = m, answered = true;
-          else step = m;
-          if (!m.done && each) each(m);
-        }
+        line_fn(line);
         line.clear();
       }
     if (ended) break;
-    if (!progress(step) && !stopping) {
-      stopping = true, until = SDL_GetTicks() + 30000;  // it stops at its next step and leaves nothing half done
+    if (!going() && !f->stopping) {
+      f->stopping = true, until = SDL_GetTicks() + 30000;  // it stops at its next step and leaves nothing half done
       if (SDL_IOStream* in = SDL_GetProcessInput(p)) SDL_WriteIO(in, "cancel\n", 7), SDL_FlushIO(in);
     }
     if (until && SDL_GetTicks() >= until) {
-      timed_out = true;
-      SDL_KillProcess(p, true), SDL_WaitProcess(p, true, &code);
+      f->timed_out = true;
+      SDL_KillProcess(p, true), SDL_WaitProcess(p, true, &f->code);
       break;
     }
     SDL_Delay(20);
   }
   SDL_DestroyProcess(p);
+  return true;
+}
+}  // namespace
+
+bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int seconds,
+               const std::function<bool(const rekit::SetupMessage&)>& progress, rekit::SetupMessage* out,
+               const std::function<void(const rekit::SetupMessage&)>& each) {
+  *out = {};
+  std::vector<std::string> all{"--setup"};
+  all.insert(all.end(), args.begin(), args.end());
+  bool answered = false;
+  rekit::SetupMessage step;
+  Followed f;
+  const bool started = follow(bin, all, seconds, [&](const std::string& line) {
+    rekit::SetupMessage m;
+    if (rekit::parse_setup_message(line, &m)) {  // a log line among them is passed over
+      if (m.done) *out = m, answered = true;
+      else step = m;
+      if (!m.done && each) each(m);
+    }
+  }, [&] { return progress(step); }, &f);
+  if (!started) return out->summary = std::string("It did not start: ") + SDL_GetError() + ".", false;
   if (answered) return true;
-  out->cancelled = stopping;
-  if (!stopping && !timed_out) std::printf("mw3: launcher: games: %s ended without an answer, exit %d (0x%08x)\n", bin.c_str(), code, static_cast<unsigned>(code));
-  out->summary = stopping ? "Stopped." : timed_out ? "Its setup did not answer." : "Its setup " + exit_words(code) + "; see mw3launcher.log.";
+  out->cancelled = f.stopping;
+  if (!f.stopping && !f.timed_out) std::printf("mw3: launcher: games: %s ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
+  out->summary = f.stopping ? "Stopped." : f.timed_out ? "Its setup did not answer." : "Its setup " + exit_words(f.code) + "; see mw3launcher.log.";
   return false;
+}
+
+Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
+                int wait_seconds) {
+  Done d;
+  d.game = g;
+  const std::string name = u::game_info(g).name;
+  std::vector<std::string> args{"--update", "--to", tag};
+  args.insert(args.end(), more.begin(), more.end());
+  rekit::UpdateMessage step, last;
+  bool answered = false;
+  Followed f;
+  std::printf("mw3: launcher: games: %s --update --to %s\n", bin.c_str(), tag.c_str());
+  const bool started = follow(bin, args, 0, [&](const std::string& line) {
+    rekit::UpdateMessage m;
+    if (!rekit::parse_update_message(line, &m)) return;  // a log line among them is passed over
+    if (m.done) last = m, answered = true;
+    else step = m;
+  }, [&] { return !progress || progress(step.fraction, step.words.empty() ? "Starting the update" : step.words); }, &f);
+  if (!started) return std::printf("mw3: launcher: games: %s did not start: %s\n", bin.c_str(), SDL_GetError()), d.words = name + " did not start, so it was not updated.", d;
+  if (!answered) {
+    d.cancelled = f.stopping;
+    std::printf("mw3: launcher: games: %s --update ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
+    return d.words = f.stopping ? "Canceled." : "The update did not finish; see mw3launcher.log.", d;
+  }
+  if (last.cancelled) return d.cancelled = true, d.words = "Canceled.", d;
+  if (!last.ok) return d.words = last.why.empty() ? "The update did not finish." : last.why, d;
+  const std::string want = u::game_version(tag);
+  if (last.pending.empty()) {
+    std::printf("mw3: launcher: games: %s updated itself to %s\n", name.c_str(), last.version.c_str());
+    return d.ok = true, d.program = bin, d.words = name + " is updated to " + want + ".", d;
+  }
+  // Handed over (Windows: its Setup or the kit's helper finishes once it has ended). The helper's script removes
+  // itself last, finished or not: waited for, never the program it is replacing started (a running copy fails the
+  // folder swap). Gone, or never there: finished at once. A game whose line names no helper is asked --status.
+  std::printf("mw3: launcher: games: %s handed its update to its %s; waiting%s%s\n", name.c_str(), last.pending.c_str(),
+              last.helper.empty() ? " (asking its status)" : " for ", last.helper.c_str());
+  std::error_code ec;
+  const fs::path helper = fs::u8path(last.helper);  // UTF-8, as the line carries it
+  const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(wait_seconds) * 1000;
+  rekit::Status s;
+  bool said = false;
+  for (Uint64 next = 0;;) {
+    if (progress && !progress(1, "Finishing the update")) {  // it goes on by itself: only the wait stops
+      std::printf("mw3: launcher: games: %s: stopped waiting for its update\n", name.c_str());
+      return d.cancelled = true, d.words = "The update goes on by itself; look again in a moment.", d;
+    }
+    if (SDL_GetTicks() >= next) {
+      next = SDL_GetTicks() + 2000;
+      if (!last.helper.empty()) {
+        if (!fs::exists(helper, ec)) {
+          said = kit_status(bin, &s, more, 10);
+          break;
+        }
+      } else if (kit_status(bin, &s, more, 10) && (u::compare_game(s.version, want) == 0 || !s.update_failed.empty())) {
+        said = true;
+        break;
+      }
+    }
+    if (SDL_GetTicks() >= until) {
+      std::printf("mw3: launcher: games: %s: its update did not finish in %d s (%s)\n", name.c_str(), wait_seconds,
+                  last.helper.empty() ? "its status never showed it" : ("its helper " + last.helper + " still there").c_str());
+      return d.words = "The update did not finish.", d;
+    }
+    SDL_Delay(100);
+  }
+  if (said && u::compare_game(s.version, want) == 0) {
+    std::printf("mw3: launcher: games: %s is %s now (%s)\n", name.c_str(), s.version.c_str(), last.pending.c_str());
+    return d.ok = true, d.program = bin, d.words = name + " is updated to " + want + ".", d;
+  }
+  std::printf("mw3: launcher: games: %s's update did not finish: %s\n", name.c_str(),
+              !said ? "no status after it" : !s.update_failed.empty() ? s.update_failed.c_str() : ("still " + s.version).c_str());
+  return d.words = said && !s.update_failed.empty() ? s.update_failed : "The update did not finish.", d;
 }
 
 std::string originals_dir() {

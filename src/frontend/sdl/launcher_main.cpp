@@ -107,6 +107,10 @@ int main(int argc, char** argv) {
     }
 #endif
   const std::string appimage_kept = sdlfe::keep_appimage_from_children();  // before any program is started
+  // Every program it starts knows the launcher started it (re-setup-kit's RE_LAUNCHER, read as non-empty: no update
+  // check or prompt of the game's own, no setup hint; 2026-11-28, no launcher had set it). SDL's environment, which
+  // the programs get; this process reads none of the kit's RE_LAUNCHER checks.
+  SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "RE_LAUNCHER", *MW3_VERSION ? MW3_VERSION : "1", true);
   sdlfe::LauncherOptions o;
   bool windowed = false, window_given = false, hidden_log = false;
   for (int i = 1; i < argc; ++i) {

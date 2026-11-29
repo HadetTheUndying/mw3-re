@@ -886,6 +886,27 @@ into the launcher's folder, which then plays; the player's own install is
 never written to (the launcher only writes folders it made). The log:
 "games: pm: linked pm-v1.2.6 at <program>".
 
+From 2.3.0 (re-setup-kit's `--update`, G3, 2026-11-28), a linked copy whose
+status says `"update": 1` updates itself in place instead, so a Setup's
+install or a copy the player unpacked stays where it is
+(`sdlfe::games::ask_update`). The launcher starts `<program> --update --to
+<tag>` with the game's own status arguments and follows its lines on the work
+screen (CANCEL sends "cancel"). The game checks the tag against its own
+signed sources, makes its backup and its update note, and swaps by its own
+install kind, without a restart. On Windows it hands over to its Setup or the
+kit's helper. The launcher then waits for the helper's script (the line's
+`helper`; it removes itself last, finished or not), never starting the
+program while it is being replaced, and asks `--status` once: at the tag's
+version it is done, and otherwise `update_failed`'s words are shown. A script
+already gone, or whose folder is gone, counts as finished at once. One still
+there after 10 minutes says "The update did not finish." (the path is in the
+log). A game whose line has no `helper` gets its `--status` asked every 2 s
+instead. The update is the game's to count (at its next start); the launcher
+counts nothing. Afterwards the copy is read again (`resolve_game`). A linked
+copy whose status does not say `update` is updated as before. Tests:
+`sdl_games_asks_a_linked_copy_to_update_itself`,
+`sdl_program_launcher_asks_a_linked_copy_to_update_itself`.
+
 ## A game's page (2026-11-24)
 
 "There should be a gear that pops up an option to link an existing install
@@ -1319,6 +1340,13 @@ up.
   alone's AppImage: mw3 beside the launcher is that AppImage) gets them back (`ChildEnv`). The log names what was
   taken: "kept from the programs it starts (the AppImage's): ...". Test:
   `sdl_program_launcher_keeps_the_appimage_from_its_games` (a stand-in writes each call's environment).
+- Every program the launcher starts is told so (2026-11-28): `RE_LAUNCHER` is set in SDL's environment at its start,
+  to the launcher's version. re-setup-kit and the games read it as non-empty: no start-up update check or prompt of
+  the game's own, no setup hint, the original files left to the launcher. No launcher before 2.3.0 set it, so the games
+  it started ran their own check and could show their own update prompt. And `MW3_LAUNCHER_WATCHES` is set ("1")
+  only for a game run from this AppImage's own mount, the one case where the launcher shows the crash box; otherwise
+  it is unset. FIX (bug): it was set to "", which the games read as set (`getenv` non-null), so a game run from its
+  own folder crashed with no box from either program. Test: `sdl_program_launcher_tells_its_games_it_started_them`.
 - A kit game's output (2026-11-28): its stdout and stderr go to `<key>-output.log` in the launcher's data folder
   (replaced each start; until then the game inherited the launcher's own log). When it exits, its last 40 lines are
   copied into mw3launcher.log after "<game>'s last lines (<file>):". A non-zero exit within 10 s of its start
@@ -2197,7 +2225,7 @@ says `missing`, whose setup is served and whose catalog lists a source
   `MW3_LAUNCHER_AUTO_ORIGINAL=1` or a live check, so no other check
   downloads anything it did not ask for.
 - **Who pulls** (agreed with the Remake's side): started by the launcher
-  (`RE_LAUNCHER=1`) a game leaves its files to the launcher, which pulls at
+  (`RE_LAUNCHER`, non-empty) a game leaves its files to the launcher, which pulls at
   DOWNLOAD, UPDATE, link and start; started alone, the game's own setup
   offers the download (re-setup-kit, Original files).
 - **The files screen** offers DOWNLOAD THE GAME FILES first (`kGetOriginal`,

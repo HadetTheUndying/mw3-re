@@ -105,6 +105,14 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
                const std::function<bool(const rekit::SetupMessage&)>& progress, rekit::SetupMessage* out,
                const std::function<void(const rekit::SetupMessage&)>& each = nullptr);
 
+// A copy the launcher did not install (linked: a Setup's, one the player unpacked) whose status says it answers
+// `--update` (re-setup-kit's rekit/sdl/update_serve.h, 2026-11-28, G3): `bin --update --to <tag> <more>`, followed
+// as kit_setup is; the game checks the tag itself and counts the update itself (the launcher counts nothing). Handed
+// over (Windows): waited for, the helper's script up to `wait_seconds`, then its --status. ok: `program` is the game
+// at the tag's version. Not ok: `words` for the player (theirs, or "The update did not finish.").
+Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
+                int wait_seconds = 600);
+
 // Ours (2026-11-26, docs/launcher.md, Games on demand): a game's original files from its catalog entry's "original",
 // then its "compact" (u::original_sources, 2026-11-27), after its DOWNLOAD, when its status says they are missing. Each source in turn is downloaded into the launcher's own
 // marked folder (temp/MW3-Rebuild-originals, kOriginalMark), its size and SHA-256 checked, then handed to the game's
