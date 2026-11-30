@@ -284,6 +284,7 @@ struct LauncherUi::Impl {
     w(m.words, small ? 13 : m.variant == "found" || m.variant == "place" ? 14 : m.variant == "nomusic" ? 15 : 16), w(m.path, 14), w(m.status, m.screen == "main" ? 12 : 13), w(m.package, 12);
     w(m.stage, 13), w(m.message, 10), w(m.picker, 13);
     for (UiLine& l : m.lines) w(l.text, 13);
+    for (UiItem& l : m.items) w(l.name, 14), w(l.version, 14);
     for (std::string& n : m.notes) w(n, m.screen == "update" ? 13 : m.notes_size);
   }
   bool bind() {
@@ -291,6 +292,8 @@ struct LauncherUi::Impl {
     if (!c) return false;
     if (auto h = c.RegisterStruct<UiLine>()) h.RegisterMember("text", &UiLine::text), h.RegisterMember("kind", &UiLine::kind), h.RegisterMember("keep", &UiLine::keep);
     c.RegisterArray<std::vector<UiLine>>();
+    if (auto h = c.RegisterStruct<UiItem>()) h.RegisterMember("name", &UiItem::name), h.RegisterMember("version", &UiItem::version);
+    c.RegisterArray<std::vector<UiItem>>();
     c.RegisterArray<std::vector<std::string>>();
     if (auto h = c.RegisterStruct<UiPanel>()) {
       h.RegisterMember("badge", &UiPanel::badge), h.RegisterMember("title", &UiPanel::title), h.RegisterMember("on", &UiPanel::on);
@@ -307,7 +310,7 @@ struct LauncherUi::Impl {
     c.Bind("fraction", &m.fraction);
     c.Bind("notes_size", &m.notes_size), c.Bind("notes_width", &m.notes_width);
     c.Bind("notes_gap", &m.notes_gap), c.Bind("notes_line", &m.notes_line);
-    c.Bind("lines", &m.lines), c.Bind("notes", &m.notes), c.Bind("panels", &m.panels), c.Bind("rows", &m.rows);
+    c.Bind("lines", &m.lines), c.Bind("items", &m.items), c.Bind("notes", &m.notes), c.Bind("panels", &m.panels), c.Bind("rows", &m.rows);
     c.Bind("page_notes", &m.page_notes);
     c.Bind("empty", &m.empty);
     model = c.GetModelHandle();

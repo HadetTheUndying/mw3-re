@@ -44,6 +44,10 @@ struct UiLine {
   int keep = 0;
   bool operator==(const UiLine& o) const { return std::tie(text, kind, keep) == std::tie(o.text, o.kind, o.keep); }
 };
+struct UiItem {  // a list's row in two columns (CHECK FOR UPDATES' box: a name and its version)
+  std::string name, version;
+  bool operator==(const UiItem& o) const { return std::tie(name, version) == std::tie(o.name, o.version); }
+};
 struct UiPanel {
   std::string badge, title, buttons;  // the badge's picture ("" none), the group its buttons are
   std::string section;                // a heading above it ("": none)
@@ -62,13 +66,14 @@ struct UiModel {
   float fraction = 0;                     // the work's bar, 0 to 1
   int notes_size = 14, notes_width = 470, notes_gap = 14, notes_line = 20;  // BEFORE YOU PLAY's measure
   std::vector<UiLine> lines;
+  std::vector<UiItem> items;              // CHECK FOR UPDATES' box: what has an update
   std::vector<std::string> notes;         // paragraphs
   std::vector<UiPanel> panels;
   std::string empty;  // said in the list's place when there is no panel ("": nothing)
   std::vector<UiPanel> rows;              // a game's page: its game files, its copies
   std::vector<UiLine> page_notes;         // its WHAT'S NEW (2.2.0): kind version, heading, item, text or blank
   std::map<std::string, std::vector<UiButton>> buttons;  // by group: <x buttons="group"> in the document
-  bool operator==(const UiModel& o) const { return std::tie(screen, head, heading, heading_kind, game, badge, title, words, text, path, status, status_kind, package, stage, message, percent, picker, variant, fraction, notes_size, notes_width, notes_gap, notes_line, lines, notes, panels, rows, page_notes, buttons) == std::tie(o.screen, o.head, o.heading, o.heading_kind, o.game, o.badge, o.title, o.words, o.text, o.path, o.status, o.status_kind, o.package, o.stage, o.message, o.percent, o.picker, o.variant, o.fraction, o.notes_size, o.notes_width, o.notes_gap, o.notes_line, o.lines, o.notes, o.panels, o.rows, o.page_notes, o.buttons); }
+  bool operator==(const UiModel& o) const { return std::tie(screen, head, heading, heading_kind, game, badge, title, words, text, path, status, status_kind, package, stage, message, percent, picker, variant, fraction, notes_size, notes_width, notes_gap, notes_line, lines, items, notes, panels, rows, page_notes, buttons) == std::tie(o.screen, o.head, o.heading, o.heading_kind, o.game, o.badge, o.title, o.words, o.text, o.path, o.status, o.status_kind, o.package, o.stage, o.message, o.percent, o.picker, o.variant, o.fraction, o.notes_size, o.notes_width, o.notes_gap, o.notes_line, o.lines, o.items, o.notes, o.panels, o.rows, o.page_notes, o.buttons); }
 };
 
 class LauncherUi {

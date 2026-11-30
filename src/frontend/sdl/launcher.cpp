@@ -3720,9 +3720,11 @@ UiModel Launcher::model() {
       m.package = package_words();  // the package's own version (the games' are on their panels)
       if (update_box_ && self_update_) {
         m.variant = "updates", m.title = "UPDATE NOW?";
-        m.lines.push_back({"BattleTech launcher " + upgrades::update::plain_version(self_update_->release.tag), ""});
+        // A list, flush left (2026-11-29, the owner: centred lines of different lengths looked bad): the name, then
+        // the version in a column of its own.
+        m.items.push_back({"BattleTech launcher", upgrades::update::plain_version(self_update_->release.tag)});
         for (int i : game_updates())
-          m.lines.push_back({std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name) + " " + upgrades::update::game_version(checks_[i].release.tag), ""});
+          m.items.push_back({upgrades::update::game_info(upgrades::update::game_at(i)).name, upgrades::update::game_version(checks_[i].release.tag)});
       }
       break;
     case kSetupScreen:
