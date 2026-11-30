@@ -3918,6 +3918,120 @@ TEST(sdl_program_launcher_update_box_lists_flush_left) {
   }
   fs::remove_all(dir, ec);
 }
+
+#if defined(__APPLE__)
+// A game's Mac disk image, either layout (hotfix 2.3.2): the app at its root (the releases up to 1.8.2) or in a game's
+// folder with what goes beside it ("MechWarrior 3/MechWarrior 3.app", 1.8.3 on), each beside "Applications ->" and a
+// "Read me.txt". Installed fresh from both, updated from the root layout to the folder one; an image with no app
+// refused, nothing installed. Real images (hdiutil), the stand-in game btech of a test catalog.
+TEST(sdl_program_launcher_installs_either_disk_image_layout) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string base = std::string(MW3_TEST_TMP) + "/launcher_dmg_layout";
+  fs::remove_all(base, ec);
+  // An image of `layout` (root, folder, none) for btech `tag` in dir/rel, its SHA256SUMS beside; its list entry.
+  auto image = [&](const std::string& dir, const std::string& tag, const std::string& layout) {
+    const std::string src = dir + "/src-" + tag, name = "BT-" + tag + "-mac.dmg";
+    fs::remove_all(src, ec);
+    fs::create_directories(src, ec), fs::create_directories(dir + "/rel", ec);
+    std::ofstream(src + "/Read me.txt") << "Drag the game to Applications.\n";
+    fs::create_directory_symlink("/Applications", src + "/Applications", ec);
+    const std::string in = layout == "folder" ? src + "/BattleTech" : src;
+    if (layout != "none") {
+      const std::string macos = in + "/BattleTech.app/Contents/MacOS";
+      fs::create_directories(macos, ec);
+      std::ofstream(in + "/BattleTech.app/Contents/Info.plist") << "<plist/>\n";
+      std::ofstream(macos + "/btech") << "#!/bin/sh\nif [ \"$1\" = --status ]; then echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \""
+                                       << tag.substr(7) << "\", \"files\": {\"state\": \"ready\"}, \"first_run\": {\"pending\": []}, \"needs\": [], \"setup\": 1}'; fi\nexit 0\n";
+      fs::permissions(macos + "/btech", fs::perms::owner_all);
+      if (layout == "folder") std::ofstream(in + "/Beside the app.txt") << "goes with it\n";
+    }
+    const std::string dmg = dir + "/rel/" + name;
+    fs::remove(dmg, ec);
+    const std::string make = "/usr/bin/hdiutil create -quiet -fs HFS+ -volname BattleTech -srcfolder '" + src + "' -format UDZO '" + dmg + "'";
+    EXPECT(std::system(make.c_str()) == 0);
+    std::ifstream f(dmg, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::ofstream(dir + "/rel/SHA256SUMS-" + tag) << rekit::sha256_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()) << "  " << name << "\n";
+    return "{\"tag_name\": \"" + tag + "\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"" + name + "\", \"size\": " +
+           std::to_string(bytes.size()) + ", \"browser_download_url\": \"file://" + dmg + "\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, " +
+           "\"browser_download_url\": \"file://" + dir + "/rel/SHA256SUMS-" + tag + "\"}]}";
+  };
+  // One hidden run pressing btech's INSTALL or UPDATE with `releases` listed; its log.
+  auto run = [&](const std::string& dir, const std::string& releases, const char* log_name) {
+    for (const char* d : {"/api", "/games", "/wd/music"}) fs::create_directories(dir + d, ec);
+    // Its temp on the system's volume, as a player's: macOS refuses a DMG mounted on an external volume's folder.
+    const std::string sys_tmp = (fs::temp_directory_path(ec) / ("mw3-dmg-layout-" + std::to_string(getpid()))).string();
+    fs::create_directories(sys_tmp, ec);
+    std::ofstream(dir + "/wd/music/track02.wav") << "x";
+    for (const char* repo : {"mech3-re", "mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(dir + "/api/" + repo + ".json") << "[]";
+    std::ofstream(dir + "/api/battletech-re.json") << "[" << releases << "]";
+    std::ofstream(dir + "/catalog.json")
+        << "{\"catalog\": 1, \"revision\": 4, \"families\": [{\"key\": \"bt\", \"name\": \"BattleTech\", \"order\": 4}], \"games\": [{\"key\": \"btech\", "
+           "\"family\": \"bt\", \"order\": 7, \"state\": \"released\", \"name\": \"BattleTech Rebuild\", \"title\": \"BATTLETECH\", \"heading\": "
+           "\"BATTLETECH\", \"button\": \"BATTLETECH\", \"description\": \"A line.\", \"repo\": \"battletech-re\", \"tag_prefix\": \"btech-v\", "
+           "\"program\": \"btech\", \"assets\": {\"windows\": \"BT-{tag}-win64.zip\", \"mac\": \"BT-{tag}-mac.dmg\", \"linux\": \"BT-{tag}-x86_64.AppImage\"}, "
+           "\"badge\": \"badge_mw3.png\", \"min_launcher\": \"1.5.2\"}]}";
+    const std::vector<std::pair<std::string, std::string>> env{
+        {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/catalog.json"},
+        {"MW3_LAUNCHER_FRAMES", "600"}, {"MW3_LAUNCHER_GAME_INSTALL", "btech"}, {"MW3_NO_IMPORT", "1"}, {"TMPDIR", sys_tmp}, {"MW3_PM_BIN", ""},
+        {"MW3_MW1_BIN", ""}, {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
+    const char* tmp_was = std::getenv("TMPDIR");
+    const std::string tmp_keep = tmp_was ? tmp_was : "";
+    for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
+    const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--window", "640x480", "--nosound", "--hidden"}, dir + "/" + log_name);
+    for (const auto& [k, v] : env) unsetenv(k.c_str());
+    if (tmp_was) setenv("TMPDIR", tmp_keep.c_str(), 1);
+    int status = 0;
+    EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    fs::remove_all(sys_tmp, ec);
+    std::ifstream lf(dir + "/" + log_name);
+    return std::string((std::istreambuf_iterator<char>(lf)), std::istreambuf_iterator<char>());
+  };
+  // What the games folder holds: each installed copy's folder (its program's), the files beside its app.
+  auto copies = [&](const std::string& dir) {
+    std::vector<fs::path> out;
+    for (auto it = fs::recursive_directory_iterator(dir + "/games", ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+      if (it->path().filename() == "btech" && it->path().parent_path().filename() == "MacOS") out.push_back(it->path().parent_path().parent_path().parent_path().parent_path());
+    return out;
+  };
+  auto said = [](const std::string& log, const char* what) {
+    const size_t at = log.find(what);
+    return at == std::string::npos ? std::string("(not said)") : log.substr(at, log.find('\n', at) - at);
+  };
+  for (const char* layout : {"root", "folder"}) {
+    const std::string dir = base + "/" + layout;
+    const std::string log = run(dir, image(dir, "btech-v0.1.0", layout), "install.log");
+    const std::vector<fs::path> got = copies(dir);
+    std::printf("  %s: %s; %zu copies\n", layout, said(log, "games: btech now").c_str(), got.size());
+    EXPECT(has(log, "games: btech now btech-v0.1.0 at ") && !has(log, "Nothing was installed"));
+    EXPECT(got.size() == 1);
+    if (got.size() == 1) {  // the app and what goes beside it, never the image's own Read me or its Applications link
+      EXPECT(fs::exists(got[0] / "Beside the app.txt", ec) == (std::string(layout) == "folder"));
+      EXPECT(!fs::exists(got[0] / "Read me.txt", ec) && !fs::exists(fs::symlink_status(got[0] / "Applications", ec)));
+      EXPECT(!fs::exists(got[0] / "BattleTech", ec));  // the folder's contents, not the folder
+    }
+  }
+  {  // update: the root layout's 0.1.0 installed (above), 0.1.1 in the folder layout
+    const std::string dir = base + "/root";
+    const std::string log = run(dir, image(dir, "btech-v0.1.1", "folder") + ", " + image(dir, "btech-v0.1.0", "root"), "update.log");
+    const std::vector<fs::path> got = copies(dir);
+    std::printf("  update: %s; %zu copies\n", said(log, "games: btech now").c_str(), got.size());
+    EXPECT(has(log, "games: btech now btech-v0.1.1 at ") && got.size() == 1);
+    std::ifstream rf(got.empty() ? fs::path() : got[0] / "rebuild-game.txt");
+    const std::string record((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
+    if (got.size() == 1) EXPECT(has(record, "tag=btech-v0.1.1\n") && fs::exists(got[0] / "Beside the app.txt", ec));
+  }
+  {  // no app on it: refused, said, nothing installed
+    const std::string dir = base + "/none";
+    const std::string log = run(dir, image(dir, "btech-v0.1.0", "none"), "install.log");
+    std::printf("  none: %s\n", said(log, "Nothing was installed").c_str());
+    EXPECT(has(log, "Nothing was installed: the disk image holds no app.") && copies(dir).empty() && !has(log, "games: btech now"));
+  }
+  fs::remove_all(base, ec);
+}
+#endif
 #endif
 
 

@@ -194,7 +194,30 @@ bool unzip(const std::string& file, const fs::path& into, const Progress& progre
 }
 
 #if defined(__APPLE__)
-// The disk image attached read-only where nothing shows it, every app on it copied into `into`, detached.
+// What an image holds for the install: its root's apps, or else (2026-11-29, hotfix 2.3.2: the games' program-plus-files
+// images, "MechWarrior 3/MechWarrior 3.app") the one folder at its root holding an app, all of that folder's contents.
+// A link (its Applications) is never taken. Empty: none, or two such folders (`why` says which).
+std::vector<fs::path> dmg_takes(const fs::path& root, std::string* why) {
+  std::error_code ec;
+  auto apps_in = [&](const fs::path& dir) {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+      if (e.path().extension() == ".app" && fs::is_directory(fs::symlink_status(e.path(), ec))) out.push_back(e.path());
+    return out;
+  };
+  if (std::vector<fs::path> apps = apps_in(root); !apps.empty()) return apps;
+  std::vector<fs::path> folders;
+  for (const auto& e : fs::directory_iterator(root, ec))
+    if (fs::is_directory(fs::symlink_status(e.path(), ec)) && !apps_in(e.path()).empty()) folders.push_back(e.path());
+  if (folders.size() > 1) return *why = "the disk image holds " + std::to_string(folders.size()) + " folders with an app", std::vector<fs::path>{};
+  if (folders.empty()) return *why = "the disk image holds no app", std::vector<fs::path>{};
+  std::vector<fs::path> out;
+  for (const auto& e : fs::directory_iterator(folders[0], ec)) out.push_back(e.path());
+  return out;
+}
+
+// The disk image attached read-only where nothing shows it, what it holds for the install (dmg_takes) copied into
+// `into`, detached.
 bool from_dmg(const std::string& file, const fs::path& into, std::string* error) {
   std::error_code ec;
   const fs::path mnt = fs::temp_directory_path(ec) / ("MW3-Rebuild-game-mount-" + unique_part());
@@ -204,18 +227,16 @@ bool from_dmg(const std::string& file, const fs::path& into, std::string* error)
     fs::remove(mnt, ec);
     return *error = "the disk image could not be opened", false;
   }
-  bool any = false;
-  std::string why;
-  for (const auto& e : fs::directory_iterator(mnt, ec)) {
-    if (e.path().extension() != ".app" || !fs::is_directory(e.path(), ec)) continue;
+  std::string none, why;
+  const std::vector<fs::path> takes = dmg_takes(mnt, &none);
+  for (const fs::path& p : takes) {
     std::error_code cec;
-    fs::copy(e.path(), into / e.path().filename(), fs::copy_options::recursive | fs::copy_options::copy_symlinks, cec);
-    if (cec) why = cec.message();
-    else any = true;
+    fs::copy(p, into / p.filename(), fs::copy_options::recursive | fs::copy_options::copy_symlinks, cec);
+    if (cec && why.empty()) why = p.filename().string() + ": " + cec.message();
   }
   detach_soon(mnt.string());  // copied: the install is done (2.0.1); the detach and the folder's removal go on behind
   if (!why.empty()) return *error = "the app could not be copied off the disk image (" + why + ")", false;
-  if (!any) return *error = "the disk image holds no app", false;
+  if (takes.empty()) return *error = none, false;
   return true;
 }
 #endif
