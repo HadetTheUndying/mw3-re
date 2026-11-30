@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 
@@ -211,6 +212,26 @@ struct Renderer : Rml::RenderInterface {
   void ReleaseTexture(Rml::TextureHandle t) override { SDL_DestroyTexture(reinterpret_cast<SDL_Texture*>(t)); }
 };
 
+}  // namespace
+
+UpdatesButton updates_button(bool checking, const std::string& newer_version, bool busy) {
+  if (checking) return {"CHECKING...", "flat updates", false, false};
+  if (!newer_version.empty()) return {"UPDATE AVAILABLE " + newer_version, "amber updates pulse", !busy, true};
+  return {"CHECK FOR UPDATES", "flat updates", !busy, false};
+}
+
+float update_pulse(uint64_t ms) {
+  const double phase = static_cast<double>(ms % 2000) / 2000.0;
+  return static_cast<float>(0.5 - 0.5 * std::cos(phase * 2.0 * 3.14159265358979323846));
+}
+
+uint32_t update_pulse_rgb(float level) {
+  const float l = std::clamp(level, 0.0f, 1.0f);
+  auto mix = [l](int lo, int hi) { return static_cast<uint32_t>(std::lround(lo + (hi - lo) * l)); };
+  return mix(0xb0, 0xff) << 16 | mix(0x74, 0xb8) << 8 | mix(0x14, 0x4d);
+}
+
+namespace {
 // A button's markup: the one place it is written.
 Rml::String markup(const UiButton& b) {
   auto enc = [](const std::string& s) { return Rml::StringUtilities::EncodeRml(s); };
@@ -359,6 +380,28 @@ struct LauncherUi::Impl {
       if (Rml::Element* p = b->Closest(".panel")) p->SetClass("hot", true);
     }
   }
+  // A waiting update's button breathes (updates_button's "pulse"): its colour by the clock, each frame; lit or off,
+  // the stylesheet's own. MW3_LAUNCHER_PULSE_MS holds the clock (checks, a shot at a chosen point).
+  void pulse() {
+    Rml::ElementList all;
+    doc->QuerySelectorAll(all, "btn.pulse");
+    if (all.empty()) return;
+    const char* at = SDL_getenv("MW3_LAUNCHER_PULSE_MS");
+    const uint32_t rgb = update_pulse_rgb(update_pulse(at ? std::strtoull(at, nullptr, 10) : SDL_GetTicks()));
+    const Rml::Colourb c(static_cast<Rml::byte>(rgb >> 16), static_cast<Rml::byte>(rgb >> 8 & 0xff), static_cast<Rml::byte>(rgb & 0xff));
+    for (Rml::Element* e : all) {
+      if (e->IsClassSet("hot") || e->IsClassSet("off")) {
+        e->RemoveProperty(Rml::PropertyId::BackgroundColor), e->RemoveProperty(Rml::PropertyId::BorderTopColor);
+        e->RemoveProperty(Rml::PropertyId::BorderRightColor), e->RemoveProperty(Rml::PropertyId::BorderBottomColor);
+        e->RemoveProperty(Rml::PropertyId::BorderLeftColor);
+        continue;
+      }
+      e->SetProperty(Rml::PropertyId::BackgroundColor, Rml::Property(c, Rml::Unit::COLOUR));
+      for (Rml::PropertyId b : {Rml::PropertyId::BorderTopColor, Rml::PropertyId::BorderRightColor, Rml::PropertyId::BorderBottomColor,
+                                Rml::PropertyId::BorderLeftColor})
+        e->SetProperty(b, Rml::Property(c, Rml::Unit::COLOUR));
+    }
+  }
   Rml::Element* button(int i) { return doc ? doc->QuerySelector("btn[i=\"" + std::to_string(i) + "\"]") : nullptr; }
 };
 
@@ -465,6 +508,7 @@ bool LauncherUi::update() {
     p_->context->Update();
   }
   p_->light();
+  p_->pulse();
   for (int k = 0; k < 3 && p_->fit(); ++k) p_->context->Update();
   if (Rml::Element* list = p_->doc->GetElementById("list")) {
     if (back && p_->list_at > 0) list->SetScrollTop(p_->list_at), p_->context->Update();

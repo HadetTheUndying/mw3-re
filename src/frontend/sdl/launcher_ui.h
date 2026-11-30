@@ -3,6 +3,7 @@
 // launcher fills, drawn by an SDL_Renderer. The launcher keeps its logic: the buttons by number, what is hot.
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -12,6 +13,22 @@
 struct SDL_Renderer;
 
 namespace sdlfe {
+
+// The home screen's bottom-left button by the launcher's own update (2026-11-29, the owner: the top right's pill
+// moved here): CHECKING... while asked; UPDATE AVAILABLE <v> (amber, pulsing; it opens the update) once a newer
+// launcher is known; else CHECK FOR UPDATES (also after a failed check, which the status line says).
+struct UpdatesButton {
+  std::string label;
+  const char* kind = "flat updates";  // the button's classes
+  bool on = true;
+  bool opens_update = false;  // pressed: the update's notes and question, not another check
+};
+UpdatesButton updates_button(bool checking, const std::string& newer_version, bool busy);
+
+// The pulse of a waiting update: 0 (its low point) to 1 and back, a 2 s sine, by the clock (not by frames).
+float update_pulse(uint64_t ms);
+// Its colour at that level: #b07414 (dark text still reads on it) to #ffb84d (the lit amber), 0xRRGGBB.
+uint32_t update_pulse_rgb(float level);
 
 // A button: `i` its number in the launcher's list.
 struct UiButton {

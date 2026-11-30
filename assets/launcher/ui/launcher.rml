@@ -17,7 +17,6 @@
       <img class="emblem" src="emblem.png?46"/>
       <div class="name">{{heading}}</div>
       <div class="status {{status_kind}}" data-attr-class="'status ' + status_kind">{{status}}</div>
-      <div buttons="pill" id="pill"/>
     </div>
     <div id="view">
       <div id="list">

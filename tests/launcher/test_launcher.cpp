@@ -73,6 +73,7 @@ int unsetenv(const char* name) { return _putenv_s(name, ""); }
 #include "frontend/sdl/vulkan_check.h"
 #include "frontend/sdl/log_start.h"
 #include "frontend/sdl/text_fit.h"
+#include "frontend/sdl/launcher_ui.h"  // updates_button, update_pulse
 #include <SDL3_ttf/SDL_ttf.h>
 #include "frontend/sdl/launcher_own.h"
 #include "rekit/status.h"
@@ -1005,7 +1006,7 @@ TEST(sdl_program_launcher_rechecks_while_open) {
     EXPECT(has(after, "PIRATE'S MOON UPDATE, ") == c.game && has(after, "UPDATE AVAILABLE 98.1.0") == c.launcher);
     EXPECT(has(after, "launcher: updates: Ready to update: Pirate's Moon 1.2.5.\n") == c.game);
     EXPECT(has(after, "launcher: updates: Everything is up to date.\n") == (!c.game && !c.launcher));
-    EXPECT(has(after, "UPDATE AVAILABLE 98.1.0, UPDATE ALL, UPDATE LAUNCHER, NOT NOW\n") == c.launcher);
+    EXPECT(has(after, "UPDATE AVAILABLE 98.1.0, QUIT, UPDATE ALL, UPDATE LAUNCHER, NOT NOW\n") == c.launcher);
     EXPECT(has(after, "screen work") == c.all && !has(r.log, "Downloaded and checked") && !has(after, "launcher: update: Could not"));
     if (c.all) {  // Pirate's Moon's failed download ended it, on the games, the launcher not asked for
       const size_t work = std::min(after.find("screen work"), after.size());  // none: the check below fails, the run goes on
@@ -3719,10 +3720,10 @@ TEST(sdl_program_launcher_checks_for_updates) {
     const std::string said = at == std::string::npos ? "(none)" : text.substr(at + 18, text.find('\n', at) - at - 18);
     std::printf("  %s: %s\n", spec, said.c_str());
     if (refused)
-      EXPECT(text.find("QUIT, UPDATE AVAILABLE 98.1.0, UPDATE LAUNCHER, NOT NOW\n") != std::string::npos &&
+      EXPECT(text.find("UPDATE AVAILABLE 98.1.0, QUIT, UPDATE LAUNCHER, NOT NOW\n") != std::string::npos &&
              text.find("its SHA256SUMS is not signed") != std::string::npos && text.find("Downloaded and checked") == std::string::npos);
     else if (is_newer)  // sitting 2: the notes and the question
-      EXPECT(text.find("QUIT, UPDATE AVAILABLE 98.1.0, UPDATE LAUNCHER, NOT NOW\n") != std::string::npos &&  // the box over the games
+      EXPECT(text.find("UPDATE AVAILABLE 98.1.0, QUIT, UPDATE LAUNCHER, NOT NOW\n") != std::string::npos &&  // the box over the games
              text.find("update notes: Fixes\n") != std::string::npos && text.find("update notes: \xe2\x80\xa2 Lasers hit again\n") != std::string::npos &&
              text.find("update notes: \xe2\x80\xa2 The c1m2 crash\n") != std::string::npos &&
              text.find("launcher: update: Downloaded and checked: " + ours + ".\n") != std::string::npos &&
@@ -3746,6 +3747,95 @@ TEST(sdl_program_launcher_checks_for_updates) {
     unsetenv(k);
   fs::remove_all(dir, ec);
 }
+
+// The launcher's own update on the bottom-left button (2026-11-29, the owner: the header's pill moved there and
+// pulses while an update waits). Its label, whether it can be pressed and what pressing does, by state; a failed check
+// reads as none (the status line says it). The pulse: a 2 s cycle by the clock alone, readable at its low point.
+TEST(launcher_updates_button_by_state) {
+  using sdlfe::updates_button;
+  const sdlfe::UpdatesButton none = updates_button(false, "", false), checking = updates_button(true, "", false);
+  const sdlfe::UpdatesButton found = updates_button(false, "2.3.2", false), busy = updates_button(false, "2.3.2", true);
+  const sdlfe::UpdatesButton found_checking = updates_button(true, "2.3.2", false);
+  auto pulses = [](const sdlfe::UpdatesButton& b) { return std::string(b.kind).find("pulse") != std::string::npos; };
+  EXPECT(none.label == "CHECK FOR UPDATES" && none.on && !none.opens_update && !pulses(none));
+  EXPECT(checking.label == "CHECKING..." && !checking.on && !checking.opens_update && !pulses(checking));
+  EXPECT(found.label == "UPDATE AVAILABLE 2.3.2" && found.on && found.opens_update && pulses(found));
+  EXPECT(std::string(found.kind).find("amber") != std::string::npos && std::string(none.kind).find("updates") != std::string::npos);
+  EXPECT(!busy.on && busy.opens_update && pulses(busy));  // something running: shown, not pressable
+  EXPECT(found_checking.label == "CHECKING..." && !pulses(found_checking));
+
+  using sdlfe::update_pulse;
+  EXPECT(update_pulse(0) == 0.0f && update_pulse(1000) == 1.0f && std::fabs(update_pulse(500) - 0.5f) < 1e-4f);
+  for (uint64_t ms : {0ull, 137ull, 999ull, 1500ull, 1999ull})  // the clock's, not the frames': the same a cycle later
+    EXPECT(update_pulse(ms) == update_pulse(ms + 2000) && update_pulse(ms) == update_pulse(ms + 2000ull * 1000003ull));
+  float most_step = 0;  // soft: at 30 fps no frame moves it more than a sixth of its range
+  for (uint64_t ms = 0; ms < 2000; ms += 33) most_step = std::max(most_step, std::fabs(update_pulse(ms + 33) - update_pulse(ms)));
+  EXPECT(most_step < 1.0f / 6);
+  EXPECT(sdlfe::update_pulse_rgb(0) == 0xb07414 && sdlfe::update_pulse_rgb(1) == 0xffb84d && sdlfe::update_pulse_rgb(-1) == 0xb07414);
+  // Its label's dark text (#14100a) on the low point: at least 4.5 to 1 (WCAG AA).
+  auto lum = [](uint32_t rgb) {
+    double l = 0;
+    for (int sh : {16, 8, 0}) {
+      const double c = (rgb >> sh & 0xff) / 255.0, v = c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+      l += v * (sh == 16 ? 0.2126 : sh == 8 ? 0.7152 : 0.0722);
+    }
+    return l;
+  };
+  const double contrast = (lum(sdlfe::update_pulse_rgb(0)) + 0.05) / (lum(0x14100a) + 0.05);
+  std::printf("  low point's contrast %.2f to 1\n", contrast);
+  EXPECT(contrast >= 4.5);
+}
+
+#if !defined(_WIN32)  // posix_spawn
+// Drawn: shots of the home screen with a newer launcher known, at the pulse's low point and its top, and with none.
+// The bottom-left button alone takes the pulse's colours: found, it changes with the clock; none, it never has them.
+TEST(sdl_program_launcher_update_button_pulses) {
+  namespace fs = std::filesystem;
+  const std::string dir = std::string(MW3_TEST_TMP) + "/update_pulse";
+  fs::create_directories(dir + "/api");
+#if defined(__APPLE__)
+  const std::string tail = "-mac.dmg";
+#else
+  const std::string tail = "-x86_64.AppImage";
+#endif
+  auto rel = [&](const std::string& tag, const std::string& stem) {
+    return "[{\"tag_name\": \"" + tag + "\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"" + stem + tail +
+           "\", \"size\": 1000, \"browser_download_url\": \"file:///nowhere/x\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file:///nowhere/s\"}]}]";
+  };
+  std::ofstream(dir + "/api/newer.json") << rel("v98.1.0", "BattleTech-Launcher-98.1.0");
+  std::ofstream(dir + "/api/older.json") << rel("v0.0.1", "BattleTech-Launcher-0.0.1");
+  struct Counted { bool ok; int low, high; std::string log; };
+  auto shot = [&](const char* name, const char* api, const char* ms) {
+    setenv("MW3_UPDATE_API", ("file://" + dir + "/api/" + api).c_str(), 1);
+    setenv("MW3_LAUNCHER_PULSE_MS", ms, 1);
+    const std::string bmp = dir + "/" + name + ".bmp", log = dir + "/" + name + ".log";
+    const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--launcher-shot", bmp, "--launcher-screen", "main"}, log);
+    unsetenv("MW3_UPDATE_API"), unsetenv("MW3_LAUNCHER_PULSE_MS");
+    int status = 0;
+    Counted c{waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0, 0, 0, ""};
+    std::ifstream f(log);
+    c.log.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    SDL_Surface* img = SDL_LoadBMP(bmp.c_str());
+    SDL_Surface* s = img ? SDL_ConvertSurface(img, SDL_PIXELFORMAT_ARGB8888) : nullptr;
+    for (int y = s ? s->h * 85 / 100 : 0; s && y < s->h; ++y)  // the bottom row's left: the button, nothing else of it
+      for (int x = 0; x < s->w * 45 / 100; ++x) {
+        const uint32_t p = static_cast<const uint32_t*>(s->pixels)[y * (s->pitch / 4) + x] & 0xffffff;
+        c.low += p == 0xb07414, c.high += p == 0xffb84d;
+      }
+    std::printf("  %s: %d at the low point's colour, %d at the top's\n", name, c.low, c.high);
+    if (s) SDL_DestroySurface(s);
+    if (img) SDL_DestroySurface(img);
+    return c;
+  };
+  const Counted low = shot("found_low", "newer.json", "0"), high = shot("found_high", "newer.json", "1000");
+  const Counted none = shot("none", "older.json", "0");
+  EXPECT(low.ok && high.ok && none.ok);
+  EXPECT(has(low.log, "UPDATE AVAILABLE 98.1.0, QUIT\n") && has(none.log, "CHECK FOR UPDATES, QUIT\n"));
+  EXPECT(!has(low.log, "UPDATE AVAILABLE 98.1.0, UPDATE AVAILABLE"));  // one button, no header pill
+  EXPECT(low.low > 500 && low.high == 0 && high.high > 500 && high.low == 0);
+  EXPECT(none.low == 0 && none.high == 0);
+}
+#endif
 
 
 // A quit never waits on the network (lead 2026-11-23): with both start checks stuck on a list that never answers

@@ -261,7 +261,7 @@ never more than counted.
 
 | area | where | lines |
 |---|---|---|
-| top | the games' top line, between BATTLETECH and the pill (a hovered card's tip too) | 3 |
+| top | the games' top line, right of BATTLETECH (a hovered card's tip too) | 3 |
 | find words / find | the find screen's box (a kit game's own words) / the slot above FIND THE GAME | 3 / 2 |
 | data | under the plates | 2 (1 with two plates: it moves under the second) |
 | ask, ask words | an ask's status, then its question, in what is left above its buttons | by room |
@@ -469,8 +469,9 @@ that port; mech1-re credits it). The cards' tabs are gone (an old `tab_<card>=` 
   drags, and a click on its track pages. The keys and the pad scroll a focused
   panel's button into the list. A shade at the list's top and bottom shows more
   is there. Buttons are hit only inside the list.
-- The log names each panel's button by its game, then the bottom row, then
-  UPDATE AVAILABLE: "screen main: MECHWARRIOR 3, MECHWARRIOR 3 SETTINGS,
+- The log names each panel's button by its game, then the bottom row
+  (UPDATE AVAILABLE <v> in CHECK FOR UPDATES' place when one is known):
+  "screen main: MECHWARRIOR 3, MECHWARRIOR 3 SETTINGS,
   PIRATE'S MOON, PIRATE'S MOON SETTINGS, ..., CHECK FOR UPDATES, QUIT" (a gear is "<GAME> SETTINGS"). `MW3_LAUNCHER_LIST_Y=<px>` starts the list scrolled (shots).
 - Sections (2026-11-27): a game's optional `"section"` in the catalog is a
   heading over the list (the title font, amber, a rule under it), drawn above
@@ -1742,15 +1743,25 @@ program files are replaced.
    look reach players):** the same check runs quietly on a thread of its own
    (`start_self_check`, collected each frame by `take_self_check`), both
    repos in both homes as CHECK FOR UPDATES asks them. The main screen never waits on
-   it and it never prompts. A newer release shows an amber button, UPDATE
-   AVAILABLE <v> (`kSelfUpdate`), in the header's top right beside the mark
-   (2026-11-23, as Discord's and Chrome's; it was the footer's version
-   turned into a button, too small to see), after QUIT in the keys' and the
-   pad's order; the footer keeps the version. Pressing it opens the UPDATE screen (notes,
-   UPDATE, BACK). Nothing is downloaded or installed until
-   the player presses UPDATE there. The same version, an older
-   one or a failed check show no button; the verdict goes to the
-   log only ("update check at the start: ..."). A check run (`--hidden`, or
+   it and it never prompts. A newer release turns the bottom left's CHECK FOR
+   UPDATES into UPDATE AVAILABLE <v>: amber, wider, and pulsing slowly while
+   it waits (2026-11-29; from 2026-11-23 it was a separate button in the
+   header's top right). `updates_button` gives the label and the action by
+   state: CHECKING... while asked (not pressable), UPDATE AVAILABLE <v> once a
+   newer launcher is known, else CHECK FOR UPDATES (after a failed check too,
+   which the status line says). The pulse (`update_pulse`) is a 2 s sine by
+   the clock, not by frames, between #b07414 (the label's dark text still
+   4.8 to 1 on it) and #ffb84d. While the button is lit or off, the
+   stylesheet's own colours show. `MW3_LAUNCHER_PULSE_MS` holds the clock for
+   shots. Pressing it opens the UPDATE screen (notes, UPDATE, BACK), as the
+   header's button did. Nothing is downloaded or installed until the player
+   presses UPDATE there. The same version, an older one or a failed check
+   change nothing; the verdict goes to the log only ("update check at the
+   start: ..."). Tests: `launcher_updates_button_by_state` (the states, the
+   pulse's cycle and its low point's contrast) and
+   `sdl_program_launcher_update_button_pulses` (shots at the low point and
+   the top, and with none: the colours only on that button, and only when
+   found). A check run (`--hidden`, or
    a `--launcher-shot`) without `MW3_UPDATE_API` asks nothing, so tests never
    reach GitHub or git.owenmorgan.com (unless it is a live check,
    `MW3_LIVE_CHECK=1`); a shot with it asks before drawing.

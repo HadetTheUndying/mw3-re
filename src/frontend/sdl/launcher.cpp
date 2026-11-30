@@ -257,7 +257,7 @@ enum Id {
   kNeedsGo,              // ours (2.0.1): INSTALL ALL, a DOWNLOAD's games it needs first (confirm 9)
   kData = 40, kDataPick, kDataUsual, kMoveGo, kRemoveOld, kKeepOld,
   kUpdates = 49,
-  kSelfUpdate = 50,  // the header's UPDATE AVAILABLE <v> when the start's check found one (2026-11-23)
+  kSelfUpdate = 50,  // the update's notes and question (UPDATE AVAILABLE <v>, kUpdates' press once one is known)
   kUpdateLauncher = 78, kUpdateAll,  // CHECK FOR UPDATES' box (2026-11-24): the launcher alone, or the games first
   kUpdateGo = 80, kUpdateNotNow,  // the UPDATE screen: UPDATE and BACK (2026-11-23: no paging arrows)
   kVulkanAgain = 90,  // ours: the Vulkan check again (docs/linux.md)
@@ -791,8 +791,9 @@ class Launcher {
   std::string catalog_waiting_;  // what the newer one waits for, said once
   Uint64 catalog_next_ms_ = 0;   // the next fetch every few hours (MW3_CATALOG_EVERY_S, checks; 4 h)
   // The launcher's own update, asked at every start (2026-11-23): check_for_updates on a thread, both homes,
-  // never a prompt; a newer one shows UPDATE AVAILABLE <v> in the header (kSelfUpdate), which opens the UPDATE
-  // screen. Nothing downloads until the player presses UPDATE there.
+  // never a prompt; a newer one turns the bottom left's CHECK FOR UPDATES into UPDATE AVAILABLE <v>, pulsing
+  // (2026-11-29; header pill before), which opens the UPDATE screen (kSelfUpdate). Nothing downloads until the
+  // player presses UPDATE there.
   struct SelfCheck {
     std::thread th;
     std::atomic<bool> done{false};
@@ -1449,7 +1450,7 @@ void Launcher::self_verdict(const upgrades::update::Verdict& v) {
   std::printf("mw3: launcher: update%s: %s\n", rechecking_ ? "" : " check at the start", v.words.c_str());  // at the start a failure is in the log only
   if (v.kind != upgrades::update::Verdict::kNewer) return;
   self_update_ = std::make_shared<upgrades::update::Verdict>(v);
-  std::printf("mw3: launcher: header UPDATE AVAILABLE %s\n", upgrades::update::plain_version(v.release.tag).c_str());
+  std::printf("mw3: launcher: UPDATE AVAILABLE %s (bottom left)\n", upgrades::update::plain_version(v.release.tag).c_str());
 }
 
 // How often the catalog is fetched again while open: the settings' (every 4 hours, never under 4; 0 never),
@@ -3370,16 +3371,12 @@ void Launcher::layout() {
       }
       // UPDATES (docs/launcher.md, Updates); QUIT where a window has no X (Escape too). GAME FILES and INSTALL FROM A
       // DOWNLOADED FILE are on a game's page (2026-11-24).
-      add(kUpdates, "row", rechecking_ ? "CHECKING..." : "CHECK FOR UPDATES", "", !work_ && !rechecking_).kind = "flat updates";
-      buttons_.back().name = "CHECK FOR UPDATES";
+      // The launcher's own update on that button (2026-11-29, the owner: the header's pill moved here, pulsing while
+      // an update waits; launcher_ui.h, updates_button). It opens the update's notes and question.
+      const UpdatesButton ub = updates_button(rechecking_, self_update_ ? upgrades::update::plain_version(self_update_->release.tag) : "",
+                                              work_ != nullptr);
+      add(kUpdates, "row", ub.label, "", ub.on).kind = ub.kind;  // logged and focused by its label, the version in it
       add(kQuit, "row", "QUIT").kind = "flat";
-      // A newer launcher found by the start's check: an amber UPDATE AVAILABLE <v> in the header's top right, beside
-      // the mark, as Discord's and Chrome's (2026-11-23: the footer's button was too small to see). After QUIT
-      // for the keys and the pad; it opens the UPDATE screen.
-      if (self_update_) {
-        add(kSelfUpdate, "pill", "UPDATE AVAILABLE " + upgrades::update::plain_version(self_update_->release.tag), "", !work_).kind =
-            "amber";  // logged and focused by its label, the version in it
-      }
       if (update_box_) {  // over the games, which wait
         for (Button& b : buttons_) b.enabled = false;
         const bool games = !game_updates().empty();
@@ -3834,11 +3831,9 @@ UiModel Launcher::model() {
   }
   if (!shot_words_.empty()) m.words = shot_words_;
   switch (screen_) {  // each message cut to its area (launcher.rcss places them)
-    case kMain: {  // the top line: between BATTLETECH and the pill, 3 lines
-      const bool pill = m.buttons.count("pill") && !m.buttons["pill"].empty();
-      m.status = cut(m.status, 12, 768 - 46 - 12 - text_.width(m.heading, 30) - 20 - (pill ? 248 : 0), 3, "top");
+    case kMain:  // the top line: right of BATTLETECH, 3 lines
+      m.status = cut(m.status, 12, 768 - 46 - 12 - text_.width(m.heading, 30) - 20, 3, "top");
       break;
-    }
     case kSetupScreen:  // the box (3 lines), the slot above FIND THE GAME (2)
       m.words = cut(m.words, 13, 480, 3, "find words"), m.status = cut(m.status, 13, 480, 2, "find");
       break;
@@ -4803,7 +4798,10 @@ void Launcher::activate(int id) {
       update_ = self_update_;
       show_update();
       break;
-    case kUpdates: recheck(); break;
+    case kUpdates:
+      if (self_update_) activate(kSelfUpdate);  // UPDATE AVAILABLE <v>
+      else recheck();
+      break;
     case kUpdateLauncher:
       if (!self_update_ || work_) break;
       update_box_ = false, update_ = self_update_, read_update_notes(), activate(kUpdateGo);
