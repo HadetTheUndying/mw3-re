@@ -899,6 +899,18 @@ mw3 beside it.) The newest is
 linked (mw3.cfg `link_<key>=`) and logged "games: pm: found <program> (its
 record), linked". A check run (hidden, a shot) reads the record in its own
 folder only, never the computer's family folder, Applications or registry.
+The search only reads (2026-11-30): on the Mac it looks in
+`/Applications/BattleTech` and `~/Applications/BattleTech` as they are, not
+through the kit's `default_family_root`, which makes and removes a probe
+file in /Applications/BattleTech to learn whether it may write there; the
+Applications scan takes `rekit::applications_folder()` (a test build's
+stand-in). The family folder the launcher installs into (`family_place`,
+`rekit::family_root`) does probe, at every start that isn't a check: it is
+the launcher's own folder, and the choice of where INSTALL puts a game has
+to stay right for a standard user, who falls back to
+`~/Applications/BattleTech` (the lead, 2026-11-30). A test of a plain start
+names `MW3_GAMES_DIR`, so it never reaches the computer's record or that
+probe.
 A game's folder name is its catalog name everywhere (`game_folder_name`:
 "MechWarrior 3", "Pirate's Moon", "Revenge Rebuild"). FIX (bug), 2026-11-28:
 INSTALL TO took it from a table of six, read past its end for Revenge

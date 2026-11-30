@@ -5108,8 +5108,14 @@ TEST(sdl_games_finds_a_copy_in_the_family_folder) {
   };
   const fs::path def = rekit::default_family_root(false);
   const std::string in_default = place(def / "MechWarrior 3", true);
-  std::printf("default root %s: %s\n", def.string().c_str(), found(in_default).c_str());
-  EXPECT(def.string().rfind(home.string(), 0) == 0 && found(in_default) == "the family folder v1.8.3");
+  // The search only reads (2026-11-30): no write probe in either family folder, so neither folder's time moves.
+  fs::create_directories(home / "Applications" / "BattleTech", ec);
+  auto when = [&](const fs::path& p) { std::error_code e; return fs::last_write_time(p, e); };
+  const auto apps0 = when(home / "Applications"), shared0 = when(home / "Applications" / "BattleTech"), def0 = when(def);
+  const std::string got = found(in_default);
+  std::printf("default root %s: %s\n", def.string().c_str(), got.c_str());
+  EXPECT(def.string().rfind(home.string(), 0) == 0 && got == "the family folder v1.8.3");
+  EXPECT(when(home / "Applications") == apps0 && when(home / "Applications" / "BattleTech") == shared0 && when(def) == def0);
   bool none = true;
   for (const sdlfe::games::Found& f : sdlfe::games::found_elsewhere(g, "", false)) none = none && f.program != in_default;
   EXPECT(none);  // a check run reads no family folder

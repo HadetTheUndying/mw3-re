@@ -3,6 +3,7 @@
 
 #include "frontend/sdl/sdl_update.h"
 #include "rekit/family_root.h"
+#include "rekit/test_build.h"
 #include "rekit/files.h"
 #include "rekit/manifest.h"
 #include "rekit/game_folder.h"  // kGameFolderMark, first_stranger
@@ -1495,7 +1496,14 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
   if (system) {
     std::vector<std::string> roots;
     if (rekit::FamilyRoot r; rekit::read_family_root(&r)) roots.push_back(r.root);
+#if defined(__APPLE__)
+    // Read as they are (2026-11-30): default_family_root makes a probe file in /Applications/BattleTech, and a search
+    // only reads.
+    roots.push_back((fs::path(rekit::applications_folder()) / rekit::kFamilyOrg).string());
+    if (const char* home = std::getenv("HOME"); home && *home) roots.push_back((fs::path(home) / "Applications" / rekit::kFamilyOrg).string());
+#else
     for (const bool all : {false, true}) roots.push_back(rekit::default_family_root(all));
+#endif
     for (const std::string& root : roots) {
       if (root.empty()) continue;
       const fs::path dir = fs::path(root) / game_folder_name(g);
@@ -1516,7 +1524,7 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
   }
 #elif defined(__APPLE__)
   std::vector<fs::path> apps;
-  if (system) apps.push_back("/Applications");
+  if (system) apps.push_back(rekit::applications_folder());  // a test build's stand-in (rekit/test_build.h)
   if (const char* home = std::getenv("HOME"); system && home && *home) apps.push_back(fs::path(home) / "Applications");
   std::error_code ec;
   for (const fs::path& dir : apps)
