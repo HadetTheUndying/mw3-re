@@ -114,7 +114,8 @@ Start find(u::Game g, const Looks& l) {
       for (const std::string& app : l.apps_by_id(std::string(p->bundle)))
         if (fs::is_regular_file(fs::u8path(app) / "Contents" / "MacOS" / fs::u8path(program), ec)) ours.push_back(app);
       auto under = [](const std::string& path, const std::string& dir) {
-        return !dir.empty() && path.size() > dir.size() && path.compare(0, dir.size(), dir) == 0 && path[dir.size()] == '/';
+        return !dir.empty() && path.size() > dir.size() && path.compare(0, dir.size(), dir) == 0 &&
+               (path[dir.size()] == '/' || path[dir.size()] == '\\');  // '\\' in the tests' stand-ins on Windows
       };
       for (const std::string& app : ours)
         if (under(app, l.applications) || (!l.home.empty() && under(app, join(l.home, "Applications")))) return {app, "its bundle id"};
