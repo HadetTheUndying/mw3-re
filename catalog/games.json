@@ -1,6 +1,6 @@
 {
   "catalog": 1,
-  "revision": 14,
+  "revision": 15,
   "homes": [
     {"key": "gh", "releases": "https://api.github.com/repos/telltaleatheist/{repo}/releases?per_page={count}", "order": 1},
     {"key": "om", "releases": "https://git.owenmorgan.com/api/v1/repos/telltaleatheist/{repo}/releases?limit=40", "order": 2}
@@ -57,7 +57,7 @@
       ]
     },
     {
-      "key": "mw1r", "family": "mw1", "section": "THE ORIGINAL DOS GAMES", "order": 4, "state": "released",
+      "key": "mw1r", "family": "mw1", "section": "POWERHITS: BATTLETECH", "order": 4, "state": "released",
       "name": "MechWarrior 1 Rebuild", "title": "MECHWARRIOR 1: REVERSE ENGINEERED", "heading": "MECHWARRIOR 1",
       "button": "MECHWARRIOR 1 ORIGINAL",
       "description": "MechWarrior (1989), reverse engineered and rebuilt. Built on Elthial's SDL port. Bring your own DOS copy.",
@@ -86,7 +86,7 @@
       ]
     },
     {
-      "key": "chi", "family": "inception", "section": "THE ORIGINAL DOS GAMES", "order": 5, "state": "released",
+      "key": "chi", "family": "inception", "section": "POWERHITS: BATTLETECH", "order": 5, "state": "released",
       "name": "Inception Rebuild", "title": "THE CRESCENT HAWK'S INCEPTION", "heading": "THE CRESCENT HAWK'S INCEPTION",
       "button": "INCEPTION ORIGINAL",
       "description": "The 1988 game, rebuilt. Bring your own copy: DOS 1.03 or Amiga 2.3.",
@@ -100,7 +100,7 @@
       ]
     },
     {
-      "key": "chirm", "family": "inception", "section": "THE ORIGINAL DOS GAMES", "order": 6, "state": "coming_soon", "panel_before_release": false,
+      "key": "chirm", "family": "inception", "section": "POWERHITS: BATTLETECH", "order": 6, "state": "coming_soon", "panel_before_release": false,
       "name": "Inception Remake", "title": "INCEPTION REMAKE", "heading": "INCEPTION REMAKE", "button": "INCEPTION REMAKE",
       "description": "The Crescent Hawk's Inception (1988), remade.",
       "repo": "inception-remake-re", "report": "https://github.com/telltaleatheist/inception-remake-re/issues", "tag_prefix": "chirm-v", "program": "chirm",
@@ -108,7 +108,7 @@
       "badge": "badge_inception.png", "badge_sha256": "14ee9f96db1d36a6a2be7b730ba1741a50af65c2f517eacc04bfccb3c136a582", "needs": [], "min_launcher": "1.5.2"
     },
     {
-      "key": "chr", "family": "revenge", "section": "THE ORIGINAL DOS GAMES", "order": 7, "state": "released",
+      "key": "chr", "family": "revenge", "section": "POWERHITS: BATTLETECH", "order": 7, "state": "released",
       "name": "Revenge Rebuild", "title": "THE CRESCENT HAWKS' REVENGE", "heading": "THE CRESCENT HAWKS' REVENGE",
       "button": "REVENGE ORIGINAL",
       "description": "The 1990 game, rebuilt. Built on Elthial's SDL port. Bring your own DOS copy.",
