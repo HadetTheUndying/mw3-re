@@ -6,6 +6,9 @@
 # names (BattleTech, MechWarrior 3, the read-mes, battletech-root.txt) are a tripwire: noted first, compared after
 # every case (a case that touched one fails) and put back at the end, byte for byte; the install folders made by the
 # cases are removed; the real MechWarrior 3 Rebuild folder and its registration are compared before and after.
+# The twins' default folders are under -Work (installer.iss /DFamilyRootStandIn: <Work>\family\userpf\BattleTech and
+# ...\commonpf\BattleTech, the same choice as the real ones), so a player's own launcher in the real Programs\BattleTech
+# or Program Files\BattleTech is compared before and after, and never touched.
 #
 # Case 21 (the silent self-update) runs over ssh in an administrator shell: no window is waited on.
 #   setup_cases.ps1 -Work <empty scratch folder> -New <package folder: ...\BattleTech-Launcher-<v>-win64\BattleTech>
@@ -48,14 +51,21 @@ $PF = Join-Path $Work 'pf'                       # stand-in parent of the old in
 $OldDefault = Join-Path $PF 'MechWarrior 3 Rebuild'  # the old default folder's name, never the real one
 $Chosen = Join-Path $PF 'Chosen Folder'
 if (-not $Mw3Dir) { $Mw3Dir = $OldDefault }
-$NewAll = Join-Path $env:ProgramFiles 'BattleTech'
-$NewMe = Join-Path $env:LOCALAPPDATA 'Programs\BattleTech'
+$FamilyRoot = Join-Path $Work 'family'          # installer.iss /DFamilyRootStandIn: the twins' default folders
+$NewAll = Join-Path $FamilyRoot 'commonpf\BattleTech'
+$NewMe = Join-Path $FamilyRoot 'userpf\BattleTech'
+$RealAll = Join-Path $env:ProgramFiles 'BattleTech'  # a player's launcher may be in these: compared, never touched
+$RealMe = Join-Path $env:LOCALAPPDATA 'Programs\BattleTech'
 # Case 21 alone installs into its own folders under -Work (a player's launcher may be in the default ones: never
 # touched then, never removed by Uninstall-All).
 $OnlyOwnFolders = -not @($Cases | Where-Object { $_ -ne 21 }).Count
-if (-not $OnlyOwnFolders) {
-  foreach ($d in $NewAll, $NewMe) { if (Test-Path $d) { throw "$d exists already: these cases install there; move it first" } }
+function Guard-Folders([string[]]$dirs) {
+  foreach ($d in $dirs) { if (Test-Path $d) { throw "$d exists already: these cases install there; move it first" } }
 }
+if (-not $OnlyOwnFolders) { Guard-Folders @($NewAll, $NewMe) }
+# The break: the define ignored (the twins' folders the real ones), the same guard stops on a real launcher there.
+$realThere = @($RealAll, $RealMe | Where-Object { Test-Path $_ })
+$GuardBreak = if ($realThere.Count) { try { Guard-Folders @($RealAll, $RealMe); 'NOT caught' } catch { 'caught' } } else { 'not shown (no real launcher folder here)' }
 foreach ($g in $TL, $TS) {
   foreach ($k in "HKLM:\$Uninstall\{$g}_is1", "HKCU:\$Uninstall\{$g}_is1") { if (Test-Path $k) { throw "a stand-in registration is left from an earlier run: $k" } }
 }
@@ -71,7 +81,7 @@ function Real-State() {
     }
   }
   $reals = @(Join-Path $env:ProgramFiles 'MechWarrior 3 Rebuild')
-  if ($OnlyOwnFolders) { $reals += @($NewAll, $NewMe) }  # a player's launcher there: compared, never touched
+  $reals += @($RealAll, $RealMe)  # a player's launcher there: compared, never touched
   foreach ($real in $reals) {
     if (Test-Path $real) {
       $lines += Get-ChildItem -LiteralPath $real -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
@@ -183,14 +193,14 @@ function Build([string]$file, [string]$out, [string[]]$defs) {
   return (Get-ChildItem -LiteralPath $out -Filter *.exe | Select-Object -First 1).FullName
 }
 $S = Join-Path $Work 'setups'
-$SetupNew = Build 'new.iss' "$S\new" @("/DAppVersion=$Version", "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", "/DTwin=$Twin")
-$SetupFail = Build 'new.iss' "$S\fail" @("/DAppVersion=$Version", "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", "/DTwin=$Twin", '/DFailForTest')
+$SetupNew = Build 'new.iss' "$S\new" @("/DAppVersion=$Version", "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", "/DTwin=$Twin", "/DFamilyRootStandIn=$FamilyRoot")
+$SetupFail = Build 'new.iss' "$S\fail" @("/DAppVersion=$Version", "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", "/DTwin=$Twin", "/DFamilyRootStandIn=$FamilyRoot", '/DFailForTest')
 $SetupOld = Build 'old-launcher.iss' "$S\old" @('/DAppVersion=2.2.0-stand-in', "/DDist=$DistOld")
 $Setup124 = Build 'old-launcher.iss' "$S\old124" @('/DAppVersion=1.2.4-stand-in', "/DDist=$Dist124")
 $SetupAlone = Build 'alone.iss' "$S\alone" @('/DAppVersion=1.8.2-stand-in', "/DDist=$DistAlone", '/DStem=MW3-alone')
 Log "built: $SetupNew, $SetupFail, $SetupOld, $Setup124, $SetupAlone"
 if ($Cases -contains 21) {
-  $SetupNext = Build 'new.iss' "$S\next" @('/DAppVersion=9.0.1', "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", "/DTwin=$Twin")
+  $SetupNext = Build 'new.iss' "$S\next" @('/DAppVersion=9.0.1', "/DDist=$New", "/DLauncherAppId=$TL", "/DSharedAppId=$TS", "/DTwin=$Twin", "/DFamilyRootStandIn=$FamilyRoot")
   Log "built: $SetupNext (case 21's update)"
 }
 
@@ -252,6 +262,8 @@ function Pin-To([string]$exe) {
   $l.TargetPath = $exe; $l.Save()
 }
 $results = @()
+Log "break (the define ignored: the guard on the real launcher folders $RealAll, $RealMe): $GuardBreak"
+$results += [pscustomobject]@{ Case = 'break: the define ignored, the guard stops on the real folder'; Ok = ($GuardBreak -ne 'NOT caught') }
 function Expect([string]$name, [string[]]$checkArgs) {
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-LauncherAppId', $TL, '-SharedAppId', $TS, '-Breaks',
          '-Shortcut', "BattleTech $Twin", '-OldShortcut', "MechWarrior 3 $Twin", '-RootRecord', $RootRecord) + $checkArgs

@@ -2003,7 +2003,14 @@ Next click is posted, not called: one made inside a page change is ignored, and 
 page. From any other folder every page shows. Test builds are twins: `/DTwin=<word>` with the stand-in AppIds (all or none, an
 `#error` otherwise) renames the shortcuts (`BattleTech <word>`), the family record
 (`battletech-root-<word>.txt`) and the update folder (`MW3-Rebuild-update-<word>`), so no check touches a
-player's own launcher; the old Setups from git get the same shortcut names by text. `setup_cases.ps1` notes the
+player's own launcher; the old Setups from git get the same shortcut names by text. A twin also takes
+`/DFamilyRootStandIn=<scratch>` (required with `/DTwin`, refused with the real AppId): its default folders are
+`<scratch>\userpf\BattleTech` (only for me) and `<scratch>\commonpf\BattleTech` (all users), the same choice by
+install mode as the real ones, and it refuses to install into or under the real `Programs\BattleTech` or
+`Program Files\BattleTech` whatever its folder says (a Setup error, nothing copied). `setup_cases.ps1` puts the
+stand-in root under its `-Work` and compares a player's launcher in the real folders before and after; its break
+runs its folder guard on the real folders (the define ignored) and passes when that guard stops on a launcher
+there. `setup_cases.ps1` notes the
 real names first and fails a case that made, changed or removed one (a tripwire), and gives every launcher it
 starts its own `APPDATA`. Case 21: the update through UPDATE in each mode into folders of its own (the
 relaunched copy's log read, the Setup's log saying `/SILENT /RELAUNCH`, 9.0.1 registered); its break, a copy

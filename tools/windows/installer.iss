@@ -26,6 +26,9 @@
 ; A twin (a check's stand-in AppId) also takes /DTwin=<word>: its shortcuts, the family record and the update folder
 ; it knows get names no player's install has ("BattleTech <word>", battletech-root-<word>.txt), so a check never
 ; touches the player's own launcher. All or none: a stand-in AppId without /DTwin is refused.
+; A twin also takes /DFamilyRootStandIn=<scratch>: its default folders are <scratch>\userpf\BattleTech (only for me)
+; and <scratch>\commonpf\BattleTech (all users), chosen by the same logic as the real ones, and it refuses to install
+; into or under the real ones, so a check never lands on a player's launcher. The real AppId refuses the define.
 
 #ifndef AppVersion
   #define AppVersion "dev"
@@ -46,6 +49,9 @@
 #endif
 #if (LauncherAppId == "5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3") != !Defined(Twin)
   #error A stand-in /DLauncherAppId goes with /DTwin=<word>, and /DTwin only with a stand-in AppId.
+#endif
+#if Defined(Twin) != Defined(FamilyRootStandIn)
+  #error /DFamilyRootStandIn=<scratch> goes with /DTwin (a twin's default folders), and never with the real AppId.
 #endif
 
 ; The shortcut's name: BattleTech (2026-11-20), its comment naming the games for the Start menu's search.
@@ -494,7 +500,12 @@ function DefaultDir(Param: String): String;
 var
   Root: String;
 begin
+#ifdef FamilyRootStandIn
+  if IsAdminInstallMode then Result := '{#FamilyRootStandIn}\commonpf\BattleTech'
+  else Result := '{#FamilyRootStandIn}\userpf\BattleTech';
+#else
   Result := ExpandConstant('{autopf}\BattleTech');
+#endif
   if OldFound and (OldShape = 'launcher') and (CompareText(ExtractFileName(OldDir), OldDefaultName) <> 0) then begin
     Result := OldDir;
     Say('the earlier launcher''s folder was the player''s choice: updated in place, ' + OldDir);
@@ -533,6 +544,27 @@ begin
     Result := False;
   end;
 end;
+
+#ifdef Twin
+{ A twin never installs into or under a player's family folder (this account's Programs\BattleTech or Program
+  Files\BattleTech), whatever its default or /DIR said: a real launcher may be there. }
+function UnderDir(const Dir, Parent: String): Boolean;
+begin
+  Result := (CompareText(Dir, Parent) = 0) or (CompareText(Copy(Dir, 1, Length(Parent) + 1), Parent + '\') = 0);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  App: String;
+begin
+  Result := '';
+  App := RemoveBackslash(ExpandConstant('{app}'));
+  if UnderDir(App, ExpandConstant('{userpf}\BattleTech')) or UnderDir(App, ExpandConstant('{commonpf}\BattleTech')) then begin
+    Result := 'a twin never installs into a player''s family folder: ' + App;
+    Say(Result);
+  end;
+end;
+#endif
 
 { A real copy failure, as a full disk or a file in use would give: a folder where the file goes. Inno's own error
   then (Abort under /SUPPRESSMSGBOXES) rolls the install back; an exception here would only be logged. }
