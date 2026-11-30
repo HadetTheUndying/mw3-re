@@ -7,6 +7,7 @@
 
 #include "rekit/family_folder.h"
 #include "rekit/family_root.h"
+#include "rekit/test_build.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -188,9 +189,9 @@ Looks looks() {
     CFRelease(urls);
     return out;
   };
-  // Not default_family_root: it tries writing to /Applications/BattleTech. A check's stand-in as the kit takes it.
-  const std::string stand_in = env("RE_KIT_TEST").empty() ? std::string() : env("REKIT_APPLICATIONS");
-  l.applications = stand_in.empty() ? std::string("/Applications") : stand_in;
+  // Not default_family_root: it tries writing to /Applications/BattleTech. The kit's /Applications: a test build's
+  // stand-in, never one a shipped program takes from the environment (rekit/test_build.h).
+  l.applications = rekit::applications_folder();
   l.family_root = recorded_root();
 #else
   l.os = Os::kLinux;

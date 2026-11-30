@@ -220,7 +220,7 @@ if(NOT (UNIX AND NOT APPLE))
 endif()
 # The kit's test keys (tests/test_keys.h, Monocypher's signer) sign the fixtures; never a real key.
 target_include_directories(launchertests PRIVATE tests extern/re-setup-kit/tests extern/re-setup-kit/third_party)
-target_link_libraries(launchertests PRIVATE mw3launcherlib SDL3_ttf::SDL3_ttf)
+target_link_libraries(launchertests PRIVATE mw3launcherlib SDL3_ttf::SDL3_ttf rekit_test_build)  # the kit's test build: never the real /Applications (rekit/test_build.h)
 target_compile_definitions(launchertests PRIVATE MW3_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}"
                                                  MW3_LAUNCHER_BIN="$<TARGET_FILE:mw3launcher>"
                                                  MW3_ASSETS_FOR_TESTS="${CMAKE_SOURCE_DIR}/assets"

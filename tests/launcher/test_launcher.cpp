@@ -3808,9 +3808,10 @@ TEST(sdl_program_launcher_update_button_pulses) {
   auto shot = [&](const char* name, const char* api, const char* ms) {
     setenv("MW3_UPDATE_API", ("file://" + dir + "/api/" + api).c_str(), 1);
     setenv("MW3_LAUNCHER_PULSE_MS", ms, 1);
+    setenv("MW3_GAMES_DIR", (dir + "/games").c_str(), 1);  // never this machine's family folder (its record, a write probe)
     const std::string bmp = dir + "/" + name + ".bmp", log = dir + "/" + name + ".log";
     const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--launcher-shot", bmp, "--launcher-screen", "main"}, log);
-    unsetenv("MW3_UPDATE_API"), unsetenv("MW3_LAUNCHER_PULSE_MS");
+    unsetenv("MW3_UPDATE_API"), unsetenv("MW3_LAUNCHER_PULSE_MS"), unsetenv("MW3_GAMES_DIR");
     int status = 0;
     Counted c{waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0, 0, 0, ""};
     std::ifstream f(log);
