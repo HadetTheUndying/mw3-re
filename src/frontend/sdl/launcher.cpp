@@ -29,6 +29,7 @@
 #include <thread>
 
 #include "frontend/sdl/launcher_own.h"
+#include "rekit/portable.h"
 #include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/sdl_catalog.h"
 #include "frontend/sdl/launcher_job.h"
@@ -4306,7 +4307,8 @@ std::string Launcher::pm_usual() const {
 // Its folder in use: MW3_PM_WRITE_DIR (checks), else the usual one or where
 // its pointer leads (rekit/data_folder.h), as mw3pm resolves it.
 std::string Launcher::pm_wd() {
-  if (o_.pm_write_dir.empty() && !pm_usual().empty()) o_.pm_write_dir = rekit::data_folder::resolve(pm_usual(), own::data_game()).dir;
+  if (o_.pm_write_dir.empty() && !pm_usual().empty())  // a portable one follows no pointer (rekit/portable.h)
+    o_.pm_write_dir = rekit::portable().on ? pm_usual() : rekit::data_folder::resolve(pm_usual(), own::data_game()).dir;
   return o_.pm_write_dir;
 }
 

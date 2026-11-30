@@ -15,6 +15,7 @@
 #include "rekit/archive.h"
 #include "rekit/family_folder.h"
 #include "rekit/program_record.h"
+#include "rekit/portable.h"
 
 #include <SDL3/SDL.h>
 #if defined(__APPLE__)
@@ -89,13 +90,23 @@ bool allow_file() { return std::getenv("MW3_GAMES_API") != nullptr; }  // checks
 
 // The games folder made (or found) as the launcher's: an empty or new folder gets the mark; one holding anything
 // else without it is someone's own and is never written to.
+// Empty, or holding only a portable copy's user-data (rekit/portable.h): a portable launcher makes the game's before the
+// game is installed, as the two share it.
+bool bare_folder(const fs::path& dir) {
+  std::error_code ec;
+  if (fs::is_empty(dir, ec)) return true;
+  bool unread = false;
+  return !ec && fs::is_directory(dir / rekit::kPortableData, ec) && rekit::first_stranger(dir.string(), "", {rekit::kPortableData}, &unread).empty() &&
+         !unread;
+}
+
 bool own_root(const std::string& root, std::string* error) {
   std::error_code ec;
   if (root.empty()) return *error = "there is no games folder", false;
   fs::create_directories(root, ec);
   if (fs::exists(fs::path(root) / kRootMark, ec)) return true;
   if (!fs::is_directory(root, ec)) return *error = "the games folder " + root + " could not be made", false;
-  if (!fs::is_empty(root, ec)) return *error = root + " holds files that are not the launcher's: move them and try again", false;
+  if (!bare_folder(root)) return *error = root + " holds files that are not the launcher's: move them and try again", false;
   if (!write_text(fs::path(root) / kRootMark, "# The MechWarrior 3 Rebuild launcher's games. Each folder is one game it installed.\n"))
     return *error = "the games folder " + root + " could not be written to", false;
   return true;
@@ -403,9 +414,17 @@ bool is_ours(const fs::path& dir, u::Game g) {  // the launcher's record for g
 bool marked_for(const fs::path& dir, u::Game g) {
   return read_text(dir / rekit::kGameFolderMark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos;
 }
+// portable.txt (every Windows zip ships it): a game installed by a portable launcher stays portable; one installed by a
+// Setup's launcher keeps the user folder, as its launcher does, so the two share it (rekit/portable.h).
+void portable_as_launcher(const std::string& prog) {
+  std::error_code ec;
+  if (!rekit::portable().on) fs::remove(fs::path(prog).parent_path() / rekit::kPortableMark, ec);
+}
+
 bool stays_in_folder(const fs::path& name, u::Game g) {
   (void)g;
-  for (const char* s : {"install", "music", "video", rekit::kGameFolderMark, kRootMark, kPart, kAside, kGone, kOlder, ".DS_Store"})
+  // user-data: a portable copy's saves and settings (rekit/portable.h), never the program's.
+  for (const char* s : {"install", "music", "video", rekit::kPortableData, rekit::kGameFolderMark, kRootMark, kPart, kAside, kGone, kOlder, ".DS_Store"})
     if (name == fs::path(s)) return true;
   const std::string n = name.generic_string();
   return n.rfind("rekit-", 0) == 0 && name.extension() == ".txt";
@@ -648,6 +667,8 @@ std::string family_place(u::Game g, bool hidden, std::string* why) {
   if (why) why->clear();
   if (const char* d = std::getenv("MW3_GAMES_DIR")) return (fs::path(d) / game_folder_name(g)).string();
   if (hidden) return {};
+  // A portable launcher's family root is its own folder (rekit/portable.h): nothing outside it, no record looked up.
+  if (const rekit::Portable& p = rekit::portable(); p.on) return (fs::path(p.data).parent_path() / game_folder_name(g)).string();
   std::string w;
   const std::string root = rekit::family_root(false, &w);
   if (why) *why = w;
@@ -673,7 +694,7 @@ bool can_place(const std::string& folder, u::Game g, std::string* why) {
   const fs::file_status st = fs::symlink_status(dir, ec);
   if (!fs::exists(st)) return true;
   if (!fs::is_directory(st)) return *why = folder + " is a file, not a folder", false;
-  if (fs::is_empty(dir, ec)) return true;
+  if (bare_folder(dir)) return true;
   if (fs::is_regular_file(dir / rekit::kGameFolderMark, ec) && !marked_for(dir, g)) return *why = folder + " is another game's folder", false;
   if (!marked_for(dir, g)) return *why = folder + " holds files that are not this game's", false;
   if (fs::exists(dir / u::kInstalledName, ec) && !is_ours(dir, g)) return *why = folder + " holds another game the launcher installed", false;
@@ -681,7 +702,7 @@ bool can_place(const std::string& folder, u::Game g, std::string* why) {
   bool unreadable = false;
   if (fs::exists(dir / u::game_info(g).key, ec) && !is_ours(dir / u::game_info(g).key, g))
     return *why = folder + " holds " + u::game_info(g).key + ", which is not the launcher's (a copy installed another way)", false;
-  const std::string other = rekit::first_stranger(folder, "", {"install", "music", "video", kPart, kAside, kOlder, u::game_info(g).key}, &unreadable);
+  const std::string other = rekit::first_stranger(folder, "", {"install", "music", "video", rekit::kPortableData, kPart, kAside, kOlder, u::game_info(g).key}, &unreadable);
   if (unreadable) return *why = folder + " could not be read through", false;
   if (!other.empty()) return *why = folder + " holds " + other + ", which is not the launcher's (a copy installed another way)", false;
   return true;
@@ -856,6 +877,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     return d.words = file->name + " does not hold " + name + "'s program, so nothing was installed.", d;
   }
   make_runnable(inside);
+  portable_as_launcher(inside);
   list_package(staged);
   if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, r.tag, file->name, got, "github"})) ||
       !(folder ? put_in_folder(root, g, &error) : put_in_place(root, g, staged, &error))) {
@@ -920,6 +942,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   d.game = g;
   const std::string prog = program_in(staged.string(), g);
   make_runnable(prog);
+  portable_as_launcher(prog);
   std::string tag = program_version(prog);
   if (tag.empty()) tag = "unknown";
   list_package(staged);
@@ -977,7 +1000,7 @@ bool claim_game_folder(const std::string& dir, u::Game g, std::string* error) {
   if (fs::is_regular_file(mark, ec))
     return read_text(mark).find("game=" + key + "\n") != std::string::npos ||
            (*error = dir + " is another game's folder: pick another", false);
-  if (fs::exists(dir, ec) && !(fs::is_directory(dir, ec) && fs::is_empty(dir, ec)))  // the games folder itself included
+  if (fs::exists(dir, ec) && !(fs::is_directory(dir, ec) && bare_folder(dir)))  // the games folder itself included
     return *error = dir + " holds files that are not this game's: pick an empty folder", false;
   if (!own_root(dir, error)) return false;  // new or empty: the games folder's mark first
   if (!write_text(mark, "# A game's folder, made by the MechWarrior 3 Rebuild launcher or the game's setup: its program and its game files.\ngame=" + key + "\n"))
@@ -1495,6 +1518,7 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
   // directly in it (a Setup's, the dmg's folder, a copy unpacked there); the recorded root, then the defaults.
   if (system) {
     std::vector<std::string> roots;
+    if (const rekit::Portable& p = rekit::portable(); p.on) roots.push_back(fs::path(p.data).parent_path().string());  // its own folder
     if (rekit::FamilyRoot r; rekit::read_family_root(&r)) roots.push_back(r.root);
 #if defined(__APPLE__)
     // Read as they are (2026-11-30): default_family_root makes a probe file in /Applications/BattleTech, and a search
@@ -1512,7 +1536,7 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
     }
   }
 #if defined(_WIN32)
-  if (system && *setup_id(g)) {
+  if (system && *setup_id(g) && !rekit::portable().on) {  // a portable launcher reads no registry (rekit/portable.h)
     const std::string key = std::string("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\") + setup_id(g);
     for (HKEY hive : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER})
       for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {

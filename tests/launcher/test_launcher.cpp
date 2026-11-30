@@ -5681,6 +5681,90 @@ TEST(sdl_program_launcher_whats_new_after_an_update) {
 }
 #endif
 
+#if !defined(_WIN32)
+#include "frontend/sdl/launcher_folder.h"
+#include "rekit/portable.h"
+// Portable (rekit/portable.h, 2026-11-30): a launcher with portable.txt beside it shares MW3's portable folder as it
+// shares the usual one. Its write dir is <its folder>/MechWarrior 3/user-data, the folder the MW3 it installs there from
+// the zip (portable.txt kept) finds for itself, so the two read and write one mw3.cfg, mw3.log and install/. Its own
+// user-data holds the family record and the catalog cache. A launcher without it installs the same zip without
+// portable.txt (the game keeps the user folder, as its launcher does). The Mac reads the mark here through the kit's
+// test build (REKIT_PORTABLE_ANY_SYSTEM).
+TEST(launcher_portable_shares_mw3s_portable_folder) {
+  namespace fs = std::filesystem;
+  namespace u = upgrades::update;
+  std::error_code ec;
+  const fs::path top = fs::path(MW3_TEST_TMP) / "portable_launcher", L = top / "BattleTech", mw3 = L / "MechWarrior 3";
+  fs::remove_all(top, ec);
+  fs::create_directories(L, ec);
+  std::vector<std::pair<std::string, std::string>> was;
+  for (const char* n : {"REKIT_PORTABLE_ANY_SYSTEM", "MW3_USUAL_FOLDER", "MW3_GAMES_DIR", "HOME", "XDG_DATA_HOME"})
+    was.push_back({n, std::getenv(n) ? std::getenv(n) : "\x01"});
+  setenv("REKIT_PORTABLE_ANY_SYSTEM", "1", 1), setenv("HOME", (top / "home").c_str(), 1), setenv("XDG_DATA_HOME", (top / "home" / "share").c_str(), 1);
+  unsetenv("MW3_USUAL_FOLDER"), unsetenv("MW3_GAMES_DIR");
+  std::ofstream(L / rekit::kPortableMark) << "Keeps this copy's files in its folder.\n";
+  const rekit::Portable p = rekit::portable_mode(L.string());
+  rekit::use_portable(p);
+  EXPECT(p.on && fs::path(p.data) == L / rekit::kPortableData);
+  std::string wd;
+  EXPECT(sdlfe::own::data_folder_at_start(&wd, false));
+  std::printf("write dir %s\n", wd.c_str());
+  EXPECT(fs::path(wd) == mw3 / rekit::kPortableData);
+  EXPECT(fs::path(sdlfe::own::usual_folder("Pirate's Moon")) == L / "Pirate's Moon" / rekit::kPortableData);
+  EXPECT(fs::path(sdlfe::games::family_place(u::Game::kMw3, false, nullptr)) == mw3);
+  EXPECT(fs::path(sdlfe::catalog::cache_dir(wd)) == L / rekit::kPortableData / "catalog");
+  EXPECT(fs::path(rekit::family_root_record_path()) == L / rekit::kPortableData / rekit::kFamilyRootRecord);
+  // The launcher's start makes its write dir and writes there first: the game's folder holds only user-data.
+  fs::create_directories(wd, ec);
+  std::ofstream(fs::path(wd) / "mw3.cfg") << "install=" << (fs::path(wd) / "install").string() << "\n";
+  std::ofstream(fs::path(wd) / "mw3launcher.log") << "the launcher's log\n";
+  fs::create_directories(fs::path(wd) / "install", ec);
+  std::ofstream(fs::path(wd) / "install" / "mw3-install.txt") << "the launcher's copy of the original files\n";
+  // MW3 from its zip into its folder: the user-data there doesn't stop it, and stays.
+  const std::string zip = (top / "MW3-alone-v1.8.3-win64.zip").string();
+  {
+    archive* a = archive_write_new();
+    archive_write_set_format_zip(a);
+    archive_write_open_filename(a, zip.c_str());
+    const std::vector<std::pair<std::string, std::string>> entries = {
+        {"MechWarrior 3/mw3", std::string("a program MW3-PROGRAM-") + "VERSION:v1.8.3" + '\0' + " more"},
+        {"MechWarrior 3/portable.txt", "Keeps this copy's files in its folder.\n"}};
+    for (const auto& [path, bytes] : entries) {
+      archive_entry* e = archive_entry_new();
+      archive_entry_set_pathname(e, path.c_str());
+      archive_entry_set_size(e, static_cast<la_int64_t>(bytes.size()));
+      archive_entry_set_filetype(e, AE_IFREG);
+      archive_entry_set_perm(e, 0755);
+      archive_write_header(a, e);
+      archive_write_data(a, bytes.data(), bytes.size());
+      archive_entry_free(e);
+    }
+    archive_write_close(a);
+    archive_write_free(a);
+  }
+  const sdlfe::games::Done d = sdlfe::games::install_file((top / "games").string(), [&](u::Game) { return mw3.string(); }, zip, "", nullptr);
+  std::printf("portable launcher's install: %s\n", d.words.c_str());
+  EXPECT(d.ok && d.game == u::Game::kMw3 && fs::is_regular_file(mw3 / "mw3", ec) && fs::is_regular_file(mw3 / rekit::kPortableMark, ec));
+  // MW3's own folder as its start finds it (portable_mode beside its program, plan-portable.md): the launcher's.
+  const rekit::Portable g = rekit::portable_mode(mw3.string());
+  EXPECT(g.on && fs::path(g.data) == fs::path(wd));
+  std::ifstream cfg(fs::path(g.data) / "mw3.cfg");
+  std::string line;
+  std::getline(cfg, line);
+  EXPECT(line == "install=" + (fs::path(wd) / "install").string());
+  EXPECT(fs::is_regular_file(fs::path(g.data) / "mw3launcher.log", ec) && fs::is_regular_file(fs::path(g.data) / "install" / "mw3-install.txt", ec));
+  // The same zip by a launcher without portable.txt: the game without it.
+  rekit::use_portable(rekit::Portable{});
+  const fs::path other = top / "setup" / "MechWarrior 3";
+  const sdlfe::games::Done d2 = sdlfe::games::install_file((top / "games2").string(), [&](u::Game) { return other.string(); }, zip, "", nullptr);
+  std::printf("usual launcher's install: %s\n", d2.words.c_str());
+  EXPECT(d2.ok && fs::is_regular_file(other / "mw3", ec) && !fs::exists(other / rekit::kPortableMark, ec));
+  EXPECT(!fs::exists(top / "home", ec));  // nothing in the user folders
+  for (const auto& [n, v] : was) v == "\x01" ? unsetenv(n.c_str()) : setenv(n.c_str(), v.c_str(), 1);
+  fs::remove_all(top, ec);
+}
+#endif
+
 // The LINK picker's start (launcher_pick_start.h, 2026-11-30): each platform's places with stand-ins (folders under the
 // test's own; a stand-in registry and LaunchServices list; looks() never called, so nothing of this computer is read),
 // each one added above the last and taking over, the program preselected where the platform's picker shows a name.

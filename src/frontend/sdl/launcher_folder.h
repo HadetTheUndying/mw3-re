@@ -13,7 +13,11 @@ namespace sdlfe::own {
 // narrow_paths_utf8 and path_from_config): the same record mech3::data_folder gives it, so a move reads the same.
 const rekit::data_folder::Game& data_game();
 
-// The usual place, BattleTech/<game>; MW3_USUAL_FOLDER names another (checks). An earlier MicroProse/<game> is moved
+// A portable launcher's folder (rekit/portable.h: portable.txt beside it on Windows), the family root it installs the
+// games into; "" when it isn't portable.
+std::string portable_root();
+
+// The usual place, BattleTech/<game>, or a portable launcher's <its folder>/<game>/user-data; MW3_USUAL_FOLDER names another (checks). An earlier MicroProse/<game> is moved
 // across once in a package (rekit::data_folder::family_move), never in a development build.
 std::string usual_folder(const char* game = "MechWarrior 3");
 

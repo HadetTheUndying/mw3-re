@@ -4,6 +4,7 @@
 
 #include "rekit/hash.h"
 #include "rekit/sign.h"
+#include "rekit/portable.h"
 #include "upgrades/update/sources.h"
 
 #if defined(__APPLE__)
@@ -861,7 +862,7 @@ bool silent_setup_args(std::vector<std::string>* args) {
 
 const char* registered_scope() {
   const std::string dir = own_folder();
-  if (dir.empty()) return nullptr;
+  if (dir.empty() || rekit::portable().on) return nullptr;  // a portable copy reads no registry (rekit/portable.h)
   // Which registration is this copy's: an all-users one (HKLM) and an only-for-me one (HKCU) may both be there
   // (6e1840e62 leaves the all-users copy), so the scope is the one whose folder this is.
   const std::string key = launcher_uninstall_key();

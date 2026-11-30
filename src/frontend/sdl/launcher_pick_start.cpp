@@ -8,6 +8,7 @@
 #include "rekit/family_folder.h"
 #include "rekit/family_root.h"
 #include "rekit/test_build.h"
+#include "rekit/portable.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -150,6 +151,7 @@ Looks looks() {
 #if defined(_WIN32)
   l.os = Os::kWindows;
   l.setup_location = [](const std::string& key) -> std::string {
+    if (rekit::portable().on) return {};  // a portable launcher reads no registry (rekit/portable.h)
     const std::string at = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key;
     for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE})
       for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {

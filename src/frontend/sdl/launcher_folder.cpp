@@ -4,10 +4,14 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 #include "frontend/sdl/launcher_own.h"
+#include "rekit/portable.h"
 
 namespace sdlfe::own {
+
+namespace fs = std::filesystem;
 
 const rekit::data_folder::Game& data_game() {
   static const rekit::data_folder::Game g = [] {
@@ -20,8 +24,16 @@ const rekit::data_folder::Game& data_game() {
   return g;
 }
 
+std::string portable_root() {
+  const rekit::Portable& p = rekit::portable();
+  return p.on ? fs::path(p.data).parent_path().string() : std::string();
+}
+
 std::string usual_folder(const char* game) {
   if (const char* env = std::getenv("MW3_USUAL_FOLDER")) return env;
+  // Portable (2026-11-30): the game's own portable folder, as the copy installed beside the launcher finds it
+  // (<launcher folder>\<game>\user-data), so the launcher and the game share it as they share the usual one.
+  if (const std::string root = portable_root(); !root.empty()) return (fs::path(root) / game / rekit::kPortableData).string();
   std::string dir;
   if (char* p = SDL_GetPrefPath("BattleTech", game)) dir = p, SDL_free(p);
   while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
@@ -59,7 +71,9 @@ bool names_usable(const std::string& data, bool ask) {
 bool data_folder_at_start(std::string* dir, bool ask, bool* pointer) {
   const std::string usual = usual_folder();
   for (;;) {
-    const rekit::data_folder::Resolved r = rekit::data_folder::resolve(usual, data_game());
+    rekit::data_folder::Resolved r;
+    if (rekit::portable().on) r.dir = usual;  // a portable copy follows no data-folder pointer (rekit/portable.h)
+    else r = rekit::data_folder::resolve(usual, data_game());
     if (pointer) *pointer = r.pointer;
     if (r.error.empty()) {
       *dir = r.dir;

@@ -17,6 +17,7 @@
 #include "frontend/sdl/sdl_update.h"
 #include "rekit/hash.h"
 #include "rekit/sign.h"
+#include "rekit/portable.h"
 #include "upgrades/update/games.h"
 #include "upgrades/update/sources.h"
 
@@ -257,6 +258,7 @@ void keep(const std::string& write_dir, const std::string& key) {
 }
 
 std::string cache_dir(const std::string& write_dir) {
+  if (rekit::portable().on) return (fs::path(rekit::portable().data) / "catalog").string();  // the launcher's own folder
   return write_dir.empty() ? std::string() : (fs::path(write_dir) / "catalog").string();
 }
 

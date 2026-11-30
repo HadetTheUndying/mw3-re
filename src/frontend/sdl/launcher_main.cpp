@@ -25,6 +25,7 @@
 #include "frontend/sdl/sdl_child.h"
 #include "frontend/sdl/sdl_update.h"  // clear_update_leftovers
 #include "rekit/code_page.h"
+#include "rekit/portable.h"
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -153,6 +154,10 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "mw3launcher: SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
+  // Portable (rekit/portable.h; Windows): portable.txt beside the launcher keeps its files in its folder. Set before any
+  // folder or family lookup: the usual folders, the family record and the catalog cache all follow it.
+  const rekit::Portable portable = rekit::portable_mode(own_dir().string());
+  rekit::use_portable(portable);
   const bool write_dir_given = !o.write_dir.empty();
   o.write_dir_fixed = write_dir_given;
   bool pointer = false;  // --write-dir wins; else the usual folder, or the one its pointer names
@@ -182,6 +187,8 @@ int main(int argc, char** argv) {
   }
 #endif
   std::printf("mw3launcher (MechWarrior 3 rebuild) %s, write dir %s\n", MW3_VERSION, o.write_dir.c_str());
+  if (portable.on) std::printf("mw3: launcher: portable: its own files in %s, the games in %s\n", portable.data.c_str(), sdlfe::own::portable_root().c_str());
+  else if (portable.marked) std::printf("mw3: launcher: %s\n", rekit::portable_note(portable, {}, "the launcher", o.write_dir).c_str());
   if (after_update) std::printf("mw3: launcher: update: now %s, opened again by its Setup\n", MW3_VERSION);
   if (update_env_given) std::printf("mw3: launcher: %s from whatever started it not passed on\n", sdlfe::kUpdateAvailableEnv);
   // Windows before 10 version 1903 ignores the manifest's UTF-8 code page: said once (re-setup-kit's code_page.h).

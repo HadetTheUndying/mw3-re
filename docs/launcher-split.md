@@ -105,6 +105,9 @@ MW3's user folder (`usual_folder()`: BattleTech/MechWarrior 3). Its log
   `games_<key>=`.
 - **In Pirate's Moon's folder:** it also writes `install=` in Pirate's Moon's
   own `mw3.cfg` (`pm_wd()`).
+- **Portable** (2026-11-30, launcher.md, Portable mode): the same, in MW3's
+  portable folder `<launcher folder>\MechWarrior 3\user-data` (and Pirate's
+  Moon's beside it), the one a portable MW3 installed there uses itself.
 
 **Plan for those settings:**
 

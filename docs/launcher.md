@@ -2033,6 +2033,38 @@ portable copy, and by folder: unins000.exe beside the program picks the Setup on
 platform's file elsewhere). Breaks: the undo skipped: caught (2 checks); the folder walk back, the outside
 guard dropped: caught (1 check each); a portable_copy_in that ignores unins (Mac: always portable): caught.
 
+**Portable mode** (2026-11-30, for the tranche after 1.8.5; the kit's `rekit/portable.h` and its
+`docs/plan-portable.md`). The Windows zip ships `portable.txt` beside the launcher. With it, the launcher keeps
+everything in its folder. `portable_mode(own folder)` and `use_portable` run first in `launcher_main`, before any folder
+or family lookup.
+- **The write dir:** still MW3's folder, as it always is (launcher-split.md), now MW3's portable one:
+  `<launcher folder>\MechWarrior 3\user-data`. Pirate's Moon's is `<launcher folder>\Pirate's Moon\user-data`
+  (`usual_folder`). Neither follows a data-folder pointer. The MW3 the launcher installs there from its zip keeps
+  `portable.txt` and finds the same folder for itself (its `<program folder>\user-data`), so the two share one
+  `mw3.cfg`, `mw3.log` and `install/`, as the usual folder is shared (the lead, 2026-11-30).
+- **The launcher's own `user-data`:** the family record (through the kit's `family_settings_root`) and the catalog
+  cache (`catalog::cache_dir`).
+- **The family root** (`family_place`) is the launcher's own folder. The copies search looks there first.
+- **No registry:** no Setup registration read (`found_elsewhere`, the LINK picker's start, `registered_scope`) and no
+  pins.
+- **A folder that can't be written** (a zip unpacked into Program Files): the usual folders, and the kit's note in the
+  log.
+
+A game's folder holding only `user-data` counts as empty for an install (`bare_folder`: the launcher makes it before
+the game is there). `user-data` stays through every install, update and uninstall (`stays_in_folder`), as on the
+kit's stay list. A launcher without `portable.txt` takes it out of a game's zip as it installs it (`install_release`,
+`install_file`): a game it installs keeps the user folder, as its launcher does, so the two still share one.
+
+Later: an MW3 linked elsewhere (a Setup's, another zip's) keeps its own folder whatever the launcher's. The fix is to
+pass `--write-dir` to mw3, as to mw3pm.
+
+Test: `launcher_portable_shares_mw3s_portable_folder`. A portable launcher (the Mac reads the mark through the kit's
+test build) gets these folders: its write dir, Pirate's Moon's, the family place, the cache and the record. It writes
+its mw3.cfg, log and `install/` into MW3's folder before MW3 is there. MW3 then installs from a zip holding
+`portable.txt` into that folder: `portable.txt` is kept, MW3's own `portable_mode` names the launcher's write dir, and
+the launcher's files are all still there. The same zip installed by a usual launcher comes without `portable.txt`, and
+nothing is written to HOME.
+
 **Checks** (`tools/windows/check_install.ps1`): after each Setup run, what is registered in which hive and
 where, the uninstaller, the shortcuts, the earlier registration's fate (gone, or MechWarrior 3 alone kept with
 its shortcuts on mw3.exe), no pin left on the old exe, the program answering `--version`, and for the chain
