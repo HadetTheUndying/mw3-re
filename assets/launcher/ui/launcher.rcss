@@ -81,8 +81,7 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; h
 #bottom { height: 62dp; padding-top: 10dp; }
 #row { display: flex; width: 500dp; }
 #row btn { width: 72dp; flex: none; }
-#row btn.updates { width: 176dp; }
-#row btn.updates.pulse { width: 236dp; }  /* UPDATE AVAILABLE <v>: its colour by the clock (launcher_ui.cpp, pulse) */
+#row btn.updates { width: 176dp; }  /* CHECK FOR UPDATES, UPDATE ALL (N): one width, QUIT never moves; .pulse its color by the clock (launcher_ui.cpp) */
 #row btn { height: 30dp; margin-right: 8dp; }
 #bottom .legal { position: absolute; right: 0; top: 8dp; text-align: right; }
 .package { font-size: 12dp; line-height: 16dp; color: #bebeb4; }
@@ -91,11 +90,29 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; h
 #cover { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; background: #06070ac8; }
 #cover .box { width: 480dp; padding: 18dp 20dp 20dp 20dp; text-align: left; font-size: 14dp; line-height: 22dp; border: 1dp #ffb040; border-radius: 2dp; decorator: vertical-gradient(#2c313a #1a1d22); }
 #cover .title { color: #ffb040; font-size: 20dp; line-height: 34dp; padding-bottom: 6dp; margin-bottom: 8dp; border-bottom: 1dp #3c424b; }
-/* the list (2026-11-29): flush left, the name and its version in two columns */
-#cover .list { padding-left: 2dp; }
-#cover .item { display: flex; }
-#cover .item .name { width: 200dp; flex: none; }
-#cover .item .ver { flex: 1; color: #ffb040; }
+/* UPDATE ALL's box (2026-11-30): a row an update, the name, its versions and how it went in columns; asking, each row
+   a button the stick moves to (A ticks it); at work and after, plain rows; the bar under them while at work */
+#cover .ticks btn, #cover .item { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; height: 30dp;
+  margin-bottom: 5dp; padding: 0 8dp; text-align: left; }
+#cover .ticks btn { flex: none; background: #1c2026; border: 1dp #454c55; }
+#cover .ticks btn.hot { background: #2a2e36; border-color: #ffb040; }
+#cover .ticks btn.off { background: #22252a; border-color: #3a3f46; color: #787c82; }
+#cover .ticks btn .mark { flex: none; width: 15dp; height: 15dp; margin-right: 10dp; border: 1dp #454c55; background: #101216; }
+#cover .ticks btn.off .mark { border-color: #3a3f46; }
+#cover .ticks btn .mark img { width: 13dp; height: 11dp; margin: 2dp 1dp; image-color: #f0a020; visibility: hidden; }
+#cover .ticks btn.ticked .mark img { visibility: visible; }
+#cover .ticks btn .label { flex: none; width: 150dp; font-size: 14dp; }
+#cover .ticks btn .ver, #cover .item .ver { flex: none; width: 100dp; font-size: 14dp; color: #ffb040; }
+#cover .ticks btn.off .ver { color: #787c82; }
+#cover .item .name { flex: none; width: 175dp; }
+#cover .ticks btn .state, #cover .item .state { flex: 1; min-width: 0; font-family: body; font-size: 12dp; line-height: 16dp; color: #bebeb4; text-align: right; }
+#cover .item .state.good { color: #c8e6c8; }
+#cover .item .state.bad { color: #f0beb4; }
+#cover .item .state.going { color: #ffb040; }
+#cover .item .state.gray { color: #787c82; }
+#cover .boxnote { font-family: body; font-size: 12dp; line-height: 16dp; color: #bebeb4; padding: 2dp 0 0 2dp; }
+#cover .bar { height: 8dp; margin-top: 10dp; background: #22262d; }
+#cover .bar .done { height: 8dp; background: #f0a020; }
 #cover .buttons { display: flex; column-gap: 8dp; margin-top: 16dp; }
 #cover btn { flex: 1; min-width: 0; height: 40dp; }
 #cover btn .label { font-size: 16dp; }

@@ -470,7 +470,7 @@ that port; mech1-re credits it). The cards' tabs are gone (an old `tab_<card>=` 
   panel's button into the list. A shade at the list's top and bottom shows more
   is there. Buttons are hit only inside the list.
 - The log names each panel's button by its game, then the bottom row
-  (UPDATE AVAILABLE <v> in CHECK FOR UPDATES' place when one is known):
+  (UPDATE ALL (N) in CHECK FOR UPDATES' place when updates are known):
   "screen main: MECHWARRIOR 3, MECHWARRIOR 3 SETTINGS,
   PIRATE'S MOON, PIRATE'S MOON SETTINGS, ..., CHECK FOR UPDATES, QUIT" (a gear is "<GAME> SETTINGS"). `MW3_LAUNCHER_LIST_Y=<px>` starts the list scrolled (shots).
 - Sections (2026-11-27): a game's optional `"section"` in the catalog is a
@@ -715,7 +715,7 @@ setup's own fractions.
   files from the Internet Archive (625 MB)` (the source's `note`, else its
   host), then `setting up`.
 - CANCEL stops the whole press: parts installed stay, the partial file is
-  removed, UPDATE ALL's queue is dropped.
+  removed, UPDATE ALL's rows still waiting are skipped ("canceled").
 - The log: `job: <name>: <parts> (<total> in all)` at the press, a line as
   the part changes and once a second, `job: <key> left out: <why>`, and
   `job: ended at <in> of <total>: ...`. The SHA256SUMS fetched first (a few
@@ -1375,9 +1375,9 @@ up.
 - At the first frame the status line says "<game> is running."; the game is let to the front on Windows
   (`allow_foreground`, FIX (A) W4; now for the kit games too). A game's end: "<game> closed." (or its error), its
   PLAY back, a kit game's status asked again, and the launcher raised once no game runs.
-- UPDATE (the split's arrow, or UPDATE ALL) for a running game waits for its end: "<game> updates when it closes",
-  begun by the run loop once the game exits and nothing else is being done; UPDATE ALL's own launcher update comes
-  after it (the launcher's restart would lose it). The game's page keeps its buttons grayed while it runs (no
+- UPDATE (the split's arrow) for a running game waits for its end: "<game> updates when it closes",
+  begun by the run loop once the game exits and nothing else is being done. UPDATE ALL leaves a running game out
+  (its row can't be ticked; one started meanwhile is skipped, "it's running"). The game's page keeps its buttons grayed while it runs (no
   CHANGE, UNINSTALL or UNLINK under a running game).
 - Pacing while a full-screen game covers the launcher (1.5.1's rule, Built below): a window the system calls covered,
   minimized or hidden waits 100 ms between frames; with a game running, so does a window without the input focus,
@@ -1786,18 +1786,20 @@ program files are replaced.
    (`start_self_check`, collected each frame by `take_self_check`), both
    repos in both homes as CHECK FOR UPDATES asks them. The main screen never waits on
    it and it never prompts. A newer release turns the bottom left's CHECK FOR
-   UPDATES into UPDATE AVAILABLE <v>: amber, wider, and pulsing slowly while
-   it waits (2026-11-29; from 2026-11-23 it was a separate button in the
-   header's top right). `updates_button` gives the label and the action by
-   state: CHECKING... while asked (not pressable), UPDATE AVAILABLE <v> once a
-   newer launcher is known, else CHECK FOR UPDATES (after a failed check too,
-   which the status line says). The pulse (`update_pulse`) is a 2 s sine by
+   UPDATES into UPDATE ALL (N): amber, and pulsing slowly while it waits
+   (2026-11-29 UPDATE AVAILABLE <v>; from 2026-11-23 a separate button in the
+   header's top right; 2026-11-30 UPDATE ALL (N), below). `updates_button`
+   gives the label and the action by state: CHECKING... while asked (not
+   pressable), UPDATE ALL (N) once N updates are known (the games' and the
+   launcher's), else CHECK FOR UPDATES (after a failed check too, which the
+   status line says). Always 176 dp wide, so QUIT never moves: "UPDATE ALL
+   (12)" is about 110 dp at the label's 18 dp, inside the 160 dp its padding
+   leaves (`launcher_updates_button_by_state` measures it in the font). The pulse (`update_pulse`) is a 2 s sine by
    the clock, not by frames, between #b07414 (the label's dark text still
    4.8 to 1 on it) and #ffb84d. While the button is lit or off, the
    stylesheet's own colours show. `MW3_LAUNCHER_PULSE_MS` holds the clock for
-   shots. Pressing it opens the UPDATE screen (notes, UPDATE, BACK), as the
-   header's button did. Nothing is downloaded or installed until the player
-   presses UPDATE there. The same version, an older one or a failed check
+   shots. Pressing it opens UPDATE ALL's box (below). Nothing is downloaded or
+   installed until the player presses UPDATE ALL there. The same version, an older one or a failed check
    change nothing; the verdict goes to the log only ("update check at the
    start: ..."). Tests: `launcher_updates_button_by_state` (the states, the
    pulse's cycle and its low point's contrast) and
@@ -1816,13 +1818,35 @@ program files are replaced.
    the verdict in the log; a hidden run: nothing asked).
    **CHECK FOR UPDATES (2026-11-24: for a launcher left open for days; was UPDATES):** asks again for the launcher
    and for every game, in place (`recheck`, collected by `recheck_done`; the main screen stays). Games with a newer
-   release get their UPDATE beside PLAY and are named on the status line ("Ready to update: Pirate's Moon 1.2.5.");
-   else "Everything is up to date." or what could not be reached. When the launcher has one, a box over the games
-   says what is ready: UPDATE LAUNCHER, UPDATE ALL (only when games have one too: the games first, the launcher last,
-   as it restarts; it stops at the first that fails), NOT NOW (Escape). The buttons beneath are off while it is up.
-   `--launcher-screen updatebox` draws it; `MW3_LAUNCHER_UPDATE_ALL` (checks) presses UPDATE ALL. Test:
+   release get their UPDATE beside PLAY; each update found is named on the status line, the launcher last ("Ready to
+   update: Pirate's Moon 1.2.5, the BattleTech launcher 2.4.0."); else "Everything is up to date." or what could not
+   be reached. Nothing opens by itself: the button turns to UPDATE ALL (N). Test:
    `sdl_program_launcher_rechecks_while_open`. Two checks can run at once, so a temporary file's number is counted
    atomically (they once shared one and an update could be missed).
+   **Update all (2026-11-30; replaces the box that offered UPDATE LAUNCHER / UPDATE ALL / NOT NOW):** UPDATE ALL (N)
+   opens a box over the games, "UPDATE ALL?": a ticked row per update, "<name> <from> → <to>", the games in the list's
+   order and the launcher last ("last: it restarts"). A running game's row is grayed and unticked ("running: close it
+   to update"). "Untick any you want to leave for now."; UPDATE ALL (off with none ticked) and CANCEL (Escape). The
+   keys and the pad move through the rows and the buttons; a press ticks or unticks. The buttons beneath are off
+   while the box is up. Each card keeps its split PLAY | UPDATE.
+   Pressed, the box becomes UPDATING: one bar for them all (one `job::Job`, "Updates"; the launcher alone keeps its
+   own job), each row waiting, downloading N%, done, skipped (left unticked: "left for now"; started meanwhile:
+   "it's running"; already current: "it's up to date already") or failed, with the job's own words
+   ("failed: the download arrived damaged, so nothing was installed. Try again"). A failure doesn't stop the rest.
+   Each game is installed as its own UPDATE would be, and counted the same way (one request each, `via=launcher`).
+   The launcher goes last and restarts; after a failure it waits instead: UPDATES, the rows, "One didn't update, so
+   the launcher waits for you: it restarts.", UPDATE LAUNCHER and CLOSE. CANCEL stops the one at work and skips the
+   rest ("canceled"). CLOSE leaves "Updated: ... Not updated: ..." on the status line.
+   The log: "update all: <name> <to>" per row at the box, "pressed UPDATE ALL (N)", "update all: <name> <to>: at
+   work / done / failed: <why>", "update all: ended: <each row's words>". The start's self-check still logs "UPDATE
+   AVAILABLE <v> (in UPDATE ALL, bottom left)" (the Setup cases read it). `--launcher-screen updatebox` draws the box.
+   Checks: `MW3_LAUNCHER_UPDATE_ALL` opens the box once the checks are idle and presses UPDATE ALL
+   (`MW3_LAUNCHER_UPDATE_GO` the same for the launcher alone), after `MW3_LAUNCHER_UPDATE_WHEN=<file>` exists when
+   set, with `MW3_LAUNCHER_UPDATE_UNTICK=<key>` unticked first; `MW3_LAUNCHER_UPDATE_LAUNCHER` presses the end's
+   UPDATE LAUNCHER. Tests: `sdl_program_launcher_updates_all` (three stand-in games and a newer launcher: a failed
+   check, an update counted once, a running game skipped, the launcher waiting and then pressed; none failed, one
+   unticked: the launcher straight on; CANCEL during a slow download), `sdl_program_launcher_update_box_lists_flush_left`
+   (the rows read from a shot), `sdl_program_launcher_checks_for_updates`.
 2. **The notes and the question**: an UPDATE screen with the release's notes
    (its body, wrapped and paged, the markdown's `#` and `-` shown plainly),
    "Update the launcher to 1.2.0?" (was "Download and install MechWarrior 3 Rebuild 1.2.0?"), UPDATE and BACK

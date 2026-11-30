@@ -14,16 +14,17 @@ struct SDL_Renderer;
 
 namespace sdlfe {
 
-// The home screen's bottom-left button by the launcher's own update (2026-11-29, the owner: the top right's pill
-// moved here): CHECKING... while asked; UPDATE AVAILABLE <v> (amber, pulsing; it opens the update) once a newer
-// launcher is known; else CHECK FOR UPDATES (also after a failed check, which the status line says).
+// The home screen's bottom-left button, every update's (2026-11-30, the owner: "an update all button"; was the
+// launcher's own, 2026-11-29): CHECKING... while asked; UPDATE ALL (N) (amber, pulsing; it opens the box that asks
+// which) once N updates are known, the games' and the launcher's; else CHECK FOR UPDATES (also after a failed check,
+// which the status line says). Always 176 dp wide, so QUIT stays put; its words shrink to fit (launcher.rcss).
 struct UpdatesButton {
   std::string label;
   const char* kind = "flat updates";  // the button's classes
   bool on = true;
-  bool opens_update = false;  // pressed: the update's notes and question, not another check
+  bool opens_update = false;  // pressed: the box over the games, not another check
 };
-UpdatesButton updates_button(bool checking, const std::string& newer_version, bool busy);
+UpdatesButton updates_button(bool checking, int updates, bool busy);
 
 // The pulse of a waiting update: 0 (its low point) to 1 and back, a 2 s sine, by the clock (not by frames).
 float update_pulse(uint64_t ms);
@@ -34,19 +35,20 @@ uint32_t update_pulse_rgb(float level);
 struct UiButton {
   int i = 0;
   std::string label, sub;
-  std::string kind = "plate";  // plate, amber, flat, seg (a split button's UPDATE), gear: its class
+  std::string kind = "plate";  // plate, amber, flat, seg (a split button's UPDATE), gear, tick (UPDATE ALL's rows): its class
   bool on = true;
   int keep = 0;  // the sub's start kept whole when it is cut in the middle to fit
-  bool operator==(const UiButton& o) const { return std::tie(i, label, sub, kind, on, keep) == std::tie(o.i, o.label, o.sub, o.kind, o.on, o.keep); }
+  std::string right;  // a tick row's words at its right end ("running: close it to update")
+  bool operator==(const UiButton& o) const { return std::tie(i, label, sub, kind, on, keep, right) == std::tie(o.i, o.label, o.sub, o.kind, o.on, o.keep, o.right); }
 };
 struct UiLine {
   std::string text, kind;  // kind: its class (amber, dim, soft, ...)
   int keep = 0;
   bool operator==(const UiLine& o) const { return std::tie(text, kind, keep) == std::tie(o.text, o.kind, o.keep); }
 };
-struct UiItem {  // a list's row in two columns (CHECK FOR UPDATES' box: a name and its version)
-  std::string name, version;
-  bool operator==(const UiItem& o) const { return std::tie(name, version) == std::tie(o.name, o.version); }
+struct UiItem {  // UPDATE ALL's box at work and after: a name, its versions, how it went (kind: good, bad, going, dim, gray)
+  std::string name, version, state, kind;
+  bool operator==(const UiItem& o) const { return std::tie(name, version, state, kind) == std::tie(o.name, o.version, o.state, o.kind); }
 };
 struct UiPanel {
   std::string badge, title, buttons;  // the badge's picture ("" none), the group its buttons are
@@ -66,7 +68,7 @@ struct UiModel {
   float fraction = 0;                     // the work's bar, 0 to 1
   int notes_size = 14, notes_width = 470, notes_gap = 14, notes_line = 20;  // BEFORE YOU PLAY's measure
   std::vector<UiLine> lines;
-  std::vector<UiItem> items;              // CHECK FOR UPDATES' box: what has an update
+  std::vector<UiItem> items;              // UPDATE ALL's box at work and after: each update and how it went
   std::vector<std::string> notes;         // paragraphs
   std::vector<UiPanel> panels;
   std::string empty;  // said in the list's place when there is no panel ("": nothing)

@@ -244,6 +244,7 @@ struct Button {
                                // cog), seg (a split button's end, 2026-11-22: a game's UPDATE joined to its PLAY)
   std::string name;  // what the log and the checks call it ("" the label): a panel's PLAY by its game
   std::string tip;   // said on the status line while it is under the mouse or focused (a blocked card's list of what is missing)
+  std::string right;  // a tick row's words at its right end (UPDATE ALL's box)
   const std::string& log_name() const { return name.empty() ? label : name; }
 };
 
@@ -258,9 +259,10 @@ enum Id {
   kNeedsGo,              // ours (2.0.1): INSTALL ALL, a DOWNLOAD's games it needs first (confirm 9)
   kData = 40, kDataPick, kDataUsual, kMoveGo, kRemoveOld, kKeepOld,
   kUpdates = 49,
-  kSelfUpdate = 50,  // the update's notes and question (UPDATE AVAILABLE <v>, kUpdates' press once one is known)
-  kUpdateLauncher = 78, kUpdateAll,  // CHECK FOR UPDATES' box (2026-11-24): the launcher alone, or the games first
+  kSelfUpdate = 50,  // the update's notes and question (a shot's; UPDATE ALL's box replaced its press, 2026-11-30)
+  kUpdateLauncher = 78, kUpdateAll,  // UPDATE ALL's box (2026-11-30): UPDATE LAUNCHER after a failure; UPDATE ALL
   kUpdateGo = 80, kUpdateNotNow,  // the UPDATE screen: UPDATE and BACK (2026-11-23: no paging arrows)
+  kUpdateCancel = 82, kUpdateClose,  // UPDATE ALL's box: CANCEL (asking: closed; at work: the download stopped), CLOSE
   kVulkanAgain = 90,  // ours: the Vulkan check again (docs/linux.md)
   kGameInstall = 110,  // ours, games on demand (sdl_games.h): + the game (upgrades::update::Game), INSTALL
   kGameUpdate = 120,   // + the game: UPDATE
@@ -277,7 +279,8 @@ enum Id {
   kFixSetUp = 220,   // + the needed game: SET UP <GAME>, its files screen (its game files are not set up)
   kFixFiles = 230,   // + the game: GET GAME FILES, its catalog's original files fetched now (after a failure: its files screen)
   kGetOriginal = 240,  // the files screen's DOWNLOAD THE GAME FILES (RETRY THE DOWNLOAD after a failure)
-  kUninstallGo, kUninstallAll, kUninstallBack,  // UNINSTALL's confirm: the program, the program and its game files, KEEP IT  // its PICK A FILE: the one picker (1.3.4 had it at kCopy + 1, the second row's id: that row opened the picker)
+  kUninstallGo, kUninstallAll, kUninstallBack,
+  kUpdateTick = 250,  // + the row: UPDATE ALL's box, a row ticked or unticked (up to kMaxGames + 1 rows)  // UNINSTALL's confirm: the program, the program and its game files, KEEP IT  // its PICK A FILE: the one picker (1.3.4 had it at kCopy + 1, the second row's id: that row opened the picker)
 };
 
 // A copy of a game's files on this computer, as GAME FILES lists them (2026-11-24: "the user should be able to pick
@@ -522,11 +525,38 @@ class Launcher {
   // build that carries it), else the one the launcher installed under games_root_; each repo's answer on its card.
   void resolve_games();
   void start_games_check();
-  // CHECK FOR UPDATES (2026-11-24): both start checks asked again, the home screen staying; their answers said, and a
-  // box when the launcher itself has one.
+  // CHECK FOR UPDATES (2026-11-24): both start checks asked again, the home screen staying; their answers said, and
+  // the button turned to UPDATE ALL (N) when any has one.
   void recheck();
   void recheck_done();
-  bool rechecking_ = false, update_box_ = false, nav_late_ = false;
+  bool rechecking_ = false, nav_late_ = false;
+  // UPDATE ALL (2026-11-30, the owner: "if there are any updates available, even one, it says update. you click it, it
+  // pops up the question"; docs/launcher.md, Update all): a box over the games lists each update, ticked (a running
+  // game's not: it can't be), runs the ticked ones one after another as their own UPDATE would (counted the same), the
+  // launcher last as it restarts, and says how each went. A failure doesn't stop the rest; after one the launcher waits
+  // for UPDATE LAUNCHER, so the player sees it before the restart.
+  struct UpdateRow {
+    int game = -1;  // -1: the launcher
+    std::string name, from, to;
+    bool ticked = true, running = false;
+    enum State { kAsk, kWaiting, kGoing, kDone, kSkipped, kFailed, kLeft } state = kAsk;
+    std::string why;  // skipped or failed: why (a failure in the job's own words)
+  };
+  enum UpdateBox { kNoBox, kAskBox, kRunBox, kEndBox } upd_box_ = kNoBox;
+  std::vector<UpdateRow> upd_rows_;
+  int upd_at_ = -1;              // the row at work
+  int upd_focus_ = -1;           // the button focused after the next layout (a row just ticked)
+  bool upd_launcher_go_ = false;  // UPDATE LAUNCHER pressed after a failure
+  bool upd_open_after_check_ = false, upd_hooked_ = false;  // a shot's box; the checks' presses, once
+  int update_count() const;  // UPDATE ALL (N)'s N: the games with an update, and the launcher
+  void open_update_box();
+  void update_all_go();
+  void update_next();
+  void update_row_done(bool ok, bool cancelled, const std::string& why);
+  void update_hooks();  // the checks' presses (MW3_LAUNCHER_UPDATE_*)
+  void after_game_work(const own::Result& r);  // a game's install or update ended: the box's next, or the queue's
+  std::string update_words(const UpdateRow& r) const;
+  const char* update_kind(const UpdateRow& r) const;
   // Offline (2026-11-27): every game's repo asked and none answered (a check run's unasked ones never count;
   // MW3_LAUNCHER_OFFLINE in checks). Only the installed games are listed; with none, the status says what to do.
   bool offline_ = false;
@@ -535,8 +565,7 @@ class Launcher {
   upgrades::update::Verdict::Kind self_kind_ = upgrades::update::Verdict::kFailed;  // the last answer about the launcher
   std::string self_words_ = "Could not check for updates";
   std::vector<int> game_updates() const;  // the games whose UPDATE is there
-  std::vector<int> update_queue_;         // UPDATE ALL: the games still to go, then the launcher
-  bool update_queue_self_ = false;
+  std::vector<int> update_queue_;         // INSTALL ALL: a DOWNLOAD's needs still to go, then the game
   void next_update();
   // A DOWNLOAD whose game needs others not installed (2.0.1, docs/launcher.md, A game's needs): asked once (confirm
   // 9), then each need installed as its own DOWNLOAD would be, then the game, on the queue above in one job.
@@ -1456,7 +1485,7 @@ void Launcher::self_verdict(const upgrades::update::Verdict& v) {
   std::printf("mw3: launcher: update%s: %s\n", rechecking_ ? "" : " check at the start", v.words.c_str());  // at the start a failure is in the log only
   if (v.kind != upgrades::update::Verdict::kNewer) return;
   self_update_ = std::make_shared<upgrades::update::Verdict>(v);
-  std::printf("mw3: launcher: UPDATE AVAILABLE %s (bottom left)\n", upgrades::update::plain_version(v.release.tag).c_str());
+  std::printf("mw3: launcher: UPDATE AVAILABLE %s (in UPDATE ALL, bottom left)\n", upgrades::update::plain_version(v.release.tag).c_str());
 }
 
 // How often the catalog is fetched again while open: the settings' (every 4 hours, never under 4; 0 never),
@@ -1486,7 +1515,7 @@ void Launcher::start_catalog_fetch(const char* why) {
 // What a newer catalog waits for before it is put in use: nothing installing, updating or setting up, the start's
 // and CHECK FOR UPDATES' asks answered, the list on screen. Null: now.
 const char* Launcher::catalog_waits_for() const {
-  if (work_ || !update_queue_.empty()) return "an install, an update or a setup is running";
+  if (work_ || !update_queue_.empty() || upd_box_ == kRunBox) return "an install, an update or a setup is running";
   if (games_check_) return "the games' releases are being asked";
   if (screen_ != kMain) return "another screen is open";
   return nullptr;
@@ -1593,7 +1622,7 @@ void Launcher::job_tick() {
   if (!job_) return;
   const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
   if (!work_) {
-    if (!update_queue_.empty() || update_queue_self_) return;
+    if (!update_queue_.empty() || upd_box_ == kRunBox) return;
     const job::View v = job_->view(now);
     const std::string in = job::mb(job_->got());
     std::printf("mw3: launcher: job: ended at %s of %s: %s | %s (%.3f)\n", in.substr(0, in.size() - 3).c_str(), job::mb(job_->total()).c_str(),
@@ -1699,20 +1728,43 @@ void Launcher::recheck_done() {
     if (!beside_[i] && source_[i] != kNoCopy && checks_[i].kind == upgrades::update::GameCheck::kFailed)
       unasked += (unasked.empty() ? "" : ", ") + std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name);
   if (self_kind_ == upgrades::update::Verdict::kFailed) unasked = unasked.empty() ? "the launcher" : "the launcher, " + unasked;
+  if (self_update_) games += (games.empty() ? "the BattleTech launcher " : ", the BattleTech launcher ") + upgrades::update::plain_version(self_update_->release.tag);
   if (!games.empty()) status_ = "Ready to update: " + games + ".", status_good_ = true;
-  else if (self_update_) status_.clear();
   else if (unasked.empty()) status_ = "Everything is up to date.", status_good_ = true;
   else status_ = "Couldn't check " + unasked + ". Check your connection and try again.", status_good_ = false;
   offline_words();  // offline with nothing installed: that, not "up to date"
   std::printf("mw3: launcher: updates: %s\n", status_.c_str());
-  if (screen_ != kMain || work_) return;
-  update_box_ = self_update_ != nullptr;
-  layout();
-  if (update_box_ && SDL_getenv("MW3_LAUNCHER_UPDATE_GO")) activate(kUpdateLauncher);  // checks: UPDATE LAUNCHER pressed
-  else if (update_box_ && SDL_getenv("MW3_LAUNCHER_UPDATE_ALL")) activate(kUpdateAll);  // checks: UPDATE ALL pressed
+  if (screen_ != kMain || work_ || upd_box_ != kNoBox) return;
+  layout();  // the button: UPDATE ALL (N) or CHECK FOR UPDATES; nothing opens by itself
+  if (std::exchange(upd_open_after_check_, false) && update_count() > 0) open_update_box();  // a shot's (updatebox)
 }
 
-// UPDATE ALL's next: a game, its own UPDATE; the launcher last, as it restarts. A failure or a cancel stops it there.
+// Checks, from the run loop once the checks have answered: MW3_LAUNCHER_UPDATE_ALL presses UPDATE ALL (N), then the
+// box's UPDATE ALL (MW3_LAUNCHER_UPDATE_UNTICK=key unticks that game first; MW3_LAUNCHER_UPDATE_WHEN=file waits for
+// it); MW3_LAUNCHER_UPDATE_GO the same with only the launcher ticked (its own update, as before 2026-11-30).
+// MW3_LAUNCHER_UPDATE_LAUNCHER presses the end's UPDATE LAUNCHER (after a failure).
+void Launcher::update_hooks() {
+  if (screen_ != kMain || work_ || games_check_ || self_check_ || rechecking_) return;
+  const bool all = SDL_getenv("MW3_LAUNCHER_UPDATE_ALL"), go = SDL_getenv("MW3_LAUNCHER_UPDATE_GO") && self_update_;
+  const char* when = SDL_getenv("MW3_LAUNCHER_UPDATE_WHEN");
+  std::error_code ec;
+  if ((all || go) && upd_box_ == kNoBox && update_count() > 0 && (!when || fs::exists(when, ec)) && !std::exchange(upd_hooked_, true)) {
+    std::printf("mw3: launcher: pressed UPDATE ALL (%d)\n", update_count());
+    open_update_box();
+    const char* off = SDL_getenv("MW3_LAUNCHER_UPDATE_UNTICK");
+    for (UpdateRow& r : upd_rows_)
+      if ((!all && r.game >= 0) || (off && r.game >= 0 && std::strcmp(off, upgrades::update::game_info(upgrades::update::game_at(r.game)).key) == 0))
+        r.ticked = false;
+    layout();
+    std::printf("mw3: launcher: pressed UPDATE ALL (the box's)\n");
+    activate(kUpdateAll);
+  }
+  if (SDL_getenv("MW3_LAUNCHER_UPDATE_LAUNCHER") && upd_box_ == kEndBox && !upd_launcher_go_)
+    for (const Button& b : buttons_)
+      if (b.id == kUpdateLauncher && b.enabled) return std::printf("mw3: launcher: pressed UPDATE LAUNCHER\n"), activate(kUpdateLauncher);
+}
+
+// INSTALL ALL's next: a need, then the game, each its own DOWNLOAD. A failure or a cancel stops it there.
 void Launcher::next_update() {
   while (!update_queue_.empty()) {
     const int i = update_queue_.front();
@@ -1720,9 +1772,151 @@ void Launcher::next_update() {
     install_game_now(i);
     if (work_) return;
   }
-  for (bool w : update_after_)  // UPDATE ALL's launcher last, after a game waiting for its end (its start would lose it)
-    if (w) return;
-  if (std::exchange(update_queue_self_, false) && self_update_) update_ = self_update_, read_update_notes(), activate(kUpdateGo);
+}
+
+int Launcher::update_count() const { return static_cast<int>(game_updates().size()) + (self_update_ ? 1 : 0); }
+
+// UPDATE ALL (N) pressed: the box asks which. Each game with an update, ticked unless it is running; the launcher last.
+void Launcher::open_update_box() {
+  using namespace upgrades::update;
+  upd_rows_.clear();
+  for (int i : game_updates()) {
+    UpdateRow r;
+    r.game = i, r.name = game_info(game_at(i)).name, r.from = game_version(tag_of(i)), r.to = game_version(checks_[i].release.tag);
+    r.running = running(i), r.ticked = !r.running;
+    upd_rows_.push_back(r);
+  }
+  if (self_update_) {
+    UpdateRow r;
+    r.name = "BattleTech launcher", r.from = sdlfe::own_version(), r.to = plain_version(self_update_->release.tag);
+    r.from = r.from.substr(0, r.from.find('-'));  // a development build's "2.3.3-1-g2b9e90c53": its X.Y.Z
+    upd_rows_.push_back(r);
+  }
+  if (upd_rows_.empty()) return recheck();
+  upd_box_ = kAskBox, upd_launcher_go_ = false, upd_at_ = -1;
+  for (const UpdateRow& r : upd_rows_)
+    std::printf("mw3: launcher: update all: %s %s%s\n", r.name.c_str(), r.to.c_str(), r.running ? " (running: can't be ticked)" : "");
+  layout();
+}
+
+// The box's UPDATE ALL: the ticked ones on one bar, one after another (update_next).
+void Launcher::update_all_go() {
+  if (upd_box_ != kAskBox || work_) return;
+  std::vector<job::Part> parts;
+  for (UpdateRow& r : upd_rows_) {
+    if (!r.ticked || r.running) {
+      r.state = UpdateRow::kLeft;
+      continue;
+    }
+    r.state = UpdateRow::kWaiting;
+    if (r.game >= 0) {
+      parts.push_back(game_part(r.game, upgrades::update::game_info(upgrades::update::game_at(r.game)).name));
+    } else if (self_update_) {
+      const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
+      parts.push_back({"launcher", "the launcher", a ? static_cast<uint64_t>(a->size) : 0});
+    }
+  }
+  if (parts.empty()) return;
+  upd_box_ = kRunBox;
+  if (parts.size() > 1 || parts[0].key != "launcher") start_job("Updates", std::move(parts));  // the launcher alone: its own (kUpdateGo)
+  update_next();
+}
+
+// The next ticked one: a game as its own UPDATE would go (skipped if it started running meanwhile); the launcher last,
+// unless one failed (then it waits for UPDATE LAUNCHER). None left: how each went, and CLOSE.
+void Launcher::update_next() {
+  using namespace upgrades::update;
+  for (size_t k = 0; k < upd_rows_.size(); ++k) {
+    UpdateRow& r = upd_rows_[k];
+    if (r.state != UpdateRow::kWaiting) continue;
+    if (r.game < 0) {
+      bool failed = false;
+      for (const UpdateRow& o : upd_rows_) failed = failed || o.state == UpdateRow::kFailed;
+      if ((failed && !upd_launcher_go_) || !self_update_) break;
+      r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k);
+      std::printf("mw3: launcher: update all: %s %s: at work\n", r.name.c_str(), r.to.c_str());
+      update_ = self_update_, read_update_notes(), activate(kUpdateGo);
+      if (work_) return layout();
+      r.state = UpdateRow::kFailed, r.why = "it could not start", upd_at_ = -1;
+      continue;
+    }
+    const std::string key = std::string("game:") + game_info(game_at(r.game)).key;
+    if (running(r.game) || checks_[r.game].kind != GameCheck::kNewer) {  // started meanwhile; updated meanwhile
+      r.state = UpdateRow::kSkipped, r.why = running(r.game) ? "it's running" : "it's up to date already";
+      if (job_ && job_->has(key)) job_->drop(key, r.why);
+      std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
+      continue;
+    }
+    r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k);
+    std::printf("mw3: launcher: update all: %s %s: at work\n", r.name.c_str(), r.to.c_str());
+    install_game_now(r.game);
+    if (work_) return layout();
+    r.state = UpdateRow::kFailed, r.why = "it could not start", upd_at_ = -1;
+    if (job_ && job_->has(key)) job_->drop(key, r.why);
+  }
+  upd_box_ = kEndBox, upd_at_ = -1;
+  std::string said;
+  for (const UpdateRow& r : upd_rows_) said += (said.empty() ? "" : "; ") + r.name + " " + r.to + ": " + update_words(r);
+  std::printf("mw3: launcher: update all: ended: %s\n", said.c_str());
+  layout();
+}
+
+// The row at work ended: done, failed (the job's own words) or canceled (CANCEL stops the rest too); then the next.
+void Launcher::update_row_done(bool ok, bool cancelled, const std::string& why) {
+  if (upd_at_ < 0 || upd_at_ >= static_cast<int>(upd_rows_.size())) return;
+  UpdateRow& r = upd_rows_[upd_at_];
+  upd_at_ = -1;
+  std::string w = why;
+  while (!w.empty() && (w.back() == '.' || w.back() == ' ')) w.pop_back();
+  if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
+  r.state = ok ? UpdateRow::kDone : cancelled ? UpdateRow::kSkipped : UpdateRow::kFailed;
+  r.why = ok ? std::string() : cancelled ? "canceled" : w.empty() ? "it did not finish" : w;
+  std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
+  const std::string key = r.game < 0 ? std::string("launcher") : std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(r.game)).key;
+  if (!ok && job_ && job_->has(key)) job_->drop(key, r.why);
+  if (cancelled)
+    for (UpdateRow& o : upd_rows_)
+      if (o.state == UpdateRow::kWaiting) o.state = UpdateRow::kSkipped, o.why = "canceled";
+  update_next();
+}
+
+void Launcher::after_game_work(const own::Result& r) {
+  if (upd_box_ == kRunBox && upd_at_ >= 0) return update_row_done(r.ok, r.cancelled, r.summary);
+  if (!r.ok) update_queue_.clear();
+  next_update();
+}
+
+// A row's words at its right end: what it waits for, its progress, how it ended.
+std::string Launcher::update_words(const UpdateRow& r) const {
+  switch (r.state) {
+    case UpdateRow::kAsk: return r.running ? "running: close it to update" : r.game < 0 ? "last: it restarts" : "";
+    case UpdateRow::kWaiting: return upd_box_ == kEndBox ? "not yet: it restarts" : "waiting";
+    case UpdateRow::kGoing: {
+      if (!work_) return "starting";
+      const int phase = work_->phase;
+      if (phase == 1) {  // the bytes in, of the release's file
+        const upgrades::update::Asset* a = r.game < 0 ? (self_update_ ? sdlfe::self_asset(self_update_->release) : nullptr) : checks_[r.game].asset();
+        const uint64_t size = a && a->size > 0 ? static_cast<uint64_t>(a->size) : 0;
+        return size ? "downloading " + std::to_string(std::min<uint64_t>(99, work_->got * 100 / size)) + "%" : std::string("downloading");
+      }
+      return phase == 0 ? "starting" : phase == 3 ? "setting up" : "checking and installing";
+    }
+    case UpdateRow::kDone: return "done";
+    case UpdateRow::kSkipped: return "skipped: " + r.why;
+    case UpdateRow::kFailed: return "failed: " + r.why;
+    case UpdateRow::kLeft: return r.running ? "skipped: it's running" : "left for now";
+  }
+  return "";
+}
+
+const char* Launcher::update_kind(const UpdateRow& r) const {
+  switch (r.state) {
+    case UpdateRow::kDone: return "good";
+    case UpdateRow::kFailed: return "bad";
+    case UpdateRow::kGoing: return "going";
+    case UpdateRow::kWaiting: return "dim";
+    default: return "gray";
+  }
 }
 
 std::string Launcher::game_words(int i) const {
@@ -1859,7 +2053,6 @@ void Launcher::needs_go() {
   start_job(upgrades::update::catalog_game(upgrades::update::game_at(i)).name, needs_parts(i));
   update_queue_ = needs_missing_;
   if (!needs_play_) update_queue_.push_back(i);
-  update_queue_self_ = false;
   needs_game_ = -1, needs_missing_.clear(), confirm_go_ = 0, place_game_ = -1;
   next_update();
 }
@@ -1946,7 +2139,7 @@ void Launcher::install_game_now(int i) {
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
     return res;
   });
-  screen_ = kWorking, layout();
+  screen_ = upd_box_ == kRunBox ? kMain : kWorking, layout();  // UPDATE ALL's: its box shows it
 }
 
 void Launcher::install_file_go() {
@@ -2145,7 +2338,7 @@ void Launcher::original_state_changed(int i) {
 // are missing and whose catalog lists a source gets them, on its card. A check run (hidden, a shot) only with
 // MW3_LAUNCHER_AUTO_ORIGINAL=1 (checks) or a live check, so no other check fetches anything it did not ask for.
 bool Launcher::auto_original() {
-  if (work_ || screen_ != kMain || !games_on_ || asking_ || ask_pending_ || update_box_ || !update_queue_.empty()) return false;
+  if (work_ || screen_ != kMain || !games_on_ || asking_ || ask_pending_ || upd_box_ != kNoBox || !update_queue_.empty()) return false;
   if ((o_.hidden || !o_.shot.empty()) && !SDL_getenv("MW3_LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     if (original_tried_[i] || game_bin(i).empty() || running(i) || checking(i) || !kit_known_[i]) continue;
@@ -2169,7 +2362,7 @@ void Launcher::got_original(const own::Result& r) {
   screen_ = kMain;
   original_auto_ = false, original_panel_ = -1;
   if (!r.ok) {
-    if (r.cancelled) update_queue_.clear(), update_queue_self_ = false;  // CANCEL: a DOWNLOAD's needs stop here (2.0.1)
+    if (r.cancelled) update_queue_.clear();  // CANCEL: a DOWNLOAD's needs stop here (2.0.1)
     // Kept until the player acts or the next start (the card's GET GAME FILES opens its files screen with RETRY).
     std::string said = r.summary;  // plain words (get_original's failure_words, the kit's own); the details logged
     while (!said.empty() && (said.back() == '.' || said.back() == ' ')) said.pop_back();
@@ -3091,7 +3284,7 @@ void Launcher::watch_game() {
 void Launcher::layout() {
   if (screen_ == kMain || screen_ == kGamePage) kit_files_ = -1;
   if (screen_ == kMain) files_page_ = -1;
-  else update_box_ = false;
+  else if (upd_box_ != kRunBox) upd_box_ = kNoBox;  // asking or done: another screen closes the box
   buttons_.clear();
   ui_stale_ = true;
   auto add = [&](int id, const char* group, std::string label, std::string sub = {}, bool on = true) -> Button& {
@@ -3381,19 +3574,39 @@ void Launcher::layout() {
       }
       // UPDATES (docs/launcher.md, Updates); QUIT where a window has no X (Escape too). GAME FILES and INSTALL FROM A
       // DOWNLOADED FILE are on a game's page (2026-11-24).
-      // The launcher's own update on that button (2026-11-29, the owner: the header's pill moved here, pulsing while
-      // an update waits; launcher_ui.h, updates_button). It opens the update's notes and question.
-      const UpdatesButton ub = updates_button(rechecking_, self_update_ ? upgrades::update::plain_version(self_update_->release.tag) : "",
-                                              work_ != nullptr);
-      add(kUpdates, "row", ub.label, "", ub.on).kind = ub.kind;  // logged and focused by its label, the version in it
+      // Every update on that button (2026-11-30, the owner: UPDATE ALL (N), pulsing while any waits; launcher_ui.h,
+      // updates_button). It opens the box that asks which; the cards keep their own UPDATE.
+      const UpdatesButton ub = updates_button(rechecking_, update_count(), work_ != nullptr || upd_box_ != kNoBox);
+      add(kUpdates, "row", ub.label, "", ub.on).kind = ub.kind;  // logged and focused by its label
       add(kQuit, "row", "QUIT").kind = "flat";
-      if (update_box_) {  // over the games, which wait
+      if (upd_box_ != kNoBox) {  // over the games, which wait
         for (Button& b : buttons_) b.enabled = false;
-        const bool games = !game_updates().empty();
-        if (games) add(kUpdateAll, "box", "UPDATE ALL").kind = "amber", first_focus = static_cast<int>(buttons_.size()) - 1;
-        add(kUpdateLauncher, "box", "UPDATE LAUNCHER").kind = games ? "flat" : "amber";
-        if (!games) first_focus = static_cast<int>(buttons_.size()) - 1;
-        add(kUpdateNotNow, "box", "NOT NOW").kind = "flat";
+        if (upd_box_ == kAskBox) {  // a row each, ticked or not (a running game's can't be); then UPDATE ALL and CANCEL
+          bool any = false;
+          for (size_t k = 0; k < upd_rows_.size(); ++k) {
+            const UpdateRow& r = upd_rows_[k];
+            Button& b = add(kUpdateTick + static_cast<int>(k), "ticks", r.name, r.from.empty() ? r.to : r.from + " \xe2\x86\x92 " + r.to, !r.running);
+            b.kind = r.ticked ? "tick ticked" : "tick", b.name = (r.ticked ? "[x] " : "[ ] ") + r.name, b.right = update_words(r);
+            any = any || (r.ticked && !r.running);
+          }
+          add(kUpdateAll, "box", "UPDATE ALL", "", any).kind = "amber";
+          first_focus = any ? static_cast<int>(buttons_.size()) - 1 : -1;
+          add(kUpdateCancel, "box", "CANCEL").kind = "flat";
+        } else if (upd_box_ == kRunBox) {
+          add(kUpdateCancel, "box", "CANCEL").kind = "flat", first_focus = static_cast<int>(buttons_.size()) - 1;
+        } else {
+          bool waits = false;  // the launcher, after a failure: UPDATE LAUNCHER (it restarts) or CLOSE
+          for (const UpdateRow& r : upd_rows_) waits = waits || (r.game < 0 && r.state == UpdateRow::kWaiting);
+          if (waits) add(kUpdateLauncher, "box", "UPDATE LAUNCHER").kind = "amber", first_focus = static_cast<int>(buttons_.size()) - 1;
+          add(kUpdateClose, "box", "CLOSE").kind = waits ? "flat" : "amber";
+          if (!waits) first_focus = static_cast<int>(buttons_.size()) - 1;
+        }
+        if (first_focus < 0)  // nothing ticked: the first row
+          for (size_t b = 0; b < buttons_.size() && first_focus < 0; ++b)
+            if (buttons_[b].enabled) first_focus = static_cast<int>(b);
+        for (size_t b = 0; b < buttons_.size() && upd_focus_ >= 0; ++b)  // a row just ticked keeps the focus
+          if (buttons_[b].id == upd_focus_) first_focus = static_cast<int>(b);
+        upd_focus_ = -1;
       }
       break;
     }
@@ -3693,7 +3906,7 @@ UiModel Launcher::model() {
   };
   for (size_t i = 0; i < buttons_.size(); ++i) {
     const Button& b = buttons_[i];
-    m.buttons[b.group].push_back({static_cast<int>(i), b.label, b.sub, b.kind, b.enabled, static_cast<int>(b.sub_keep)});
+    m.buttons[b.group].push_back({static_cast<int>(i), b.label, b.sub, b.kind, b.enabled, static_cast<int>(b.sub_keep), b.right});
   }
   m.rows = rows_;
   for (UiPanel& p : m.rows)
@@ -3728,13 +3941,17 @@ UiModel Launcher::model() {
   switch (screen_) {
     case kMain:
       m.package = package_words();  // the package's own version (the games' are on their panels)
-      if (update_box_ && self_update_) {
-        m.variant = "updates", m.title = "UPDATE NOW?";
-        // A list, flush left (2026-11-29, the owner: centred lines of different lengths looked bad): the name, then
-        // the version in a column of its own.
-        m.items.push_back({"BattleTech launcher", upgrades::update::plain_version(self_update_->release.tag)});
-        for (int i : game_updates())
-          m.items.push_back({upgrades::update::game_info(upgrades::update::game_at(i)).name, upgrades::update::game_version(checks_[i].release.tag)});
+      if (upd_box_ == kAskBox) {
+        m.variant = "updates", m.title = "UPDATE ALL?", m.text = "Untick any you want to leave for now.";
+      } else if (upd_box_ != kNoBox) {  // each at work or done, in columns (2026-11-29: flush left), and the press's one bar
+        m.variant = upd_box_ == kRunBox ? "updating" : "updated", m.title = upd_box_ == kRunBox ? "UPDATING" : "UPDATES";
+        bool waits = false, failed = false;
+        for (const UpdateRow& r : upd_rows_) {
+          m.items.push_back({r.name, r.from.empty() ? r.to : r.from + " \xe2\x86\x92 " + r.to, update_words(r), update_kind(r)});
+          waits = waits || (r.game < 0 && r.state == UpdateRow::kWaiting), failed = failed || r.state == UpdateRow::kFailed;
+        }
+        if (upd_box_ == kEndBox && waits && failed) m.text = "One didn't update, so the launcher waits for you: it restarts.";
+        if (job_) m.fraction = static_cast<float>(std::clamp(job_->view(static_cast<double>(SDL_GetTicks()) / 1000.0).fraction, 0.0, 1.0));
       }
       break;
     case kSetupScreen:
@@ -4533,8 +4750,7 @@ void Launcher::finish_work() {
     if (std::exchange(asked_update_, false) && game_done_) {  // the game's own: its linked copy read again (version, card)
       resolve_game(static_cast<int>(game_done_->game), true);
       layout();
-      if (!r.ok) update_queue_.clear(), update_queue_self_ = false;
-      next_update();
+      after_game_work(r);
       return;
     }
     if (r.ok && game_done_) {
@@ -4546,8 +4762,7 @@ void Launcher::finish_work() {
       if (first && get_original(g)) return;  // its original files first; the queue after them
     }
     layout();
-    if (!r.ok) update_queue_.clear(), update_queue_self_ = false;
-    next_update();
+    after_game_work(r);
     return;
   }
   if (kind == Work::kGameFileCheck) {  // matches: installed; no SHA256SUMS: asked; does not match: refused
@@ -4570,7 +4785,8 @@ void Launcher::finish_work() {
     if (r.ok && update_)  // counted by the new launcher at its first start (count_update), never by this one
       sdlfe::write_update_note(o_.write_dir, sdlfe::own_version(), upgrades::update::plain_version(update_->release.tag), update_github_ && *update_github_);
     status_ = r.summary, status_good_ = r.ok || r.cancelled;
-    screen_ = kUpdateScreen, layout();
+    if (upd_box_ == kRunBox && upd_at_ >= 0) update_row_done(r.ok, r.cancelled, r.summary);  // UPDATE ALL's last: its row
+    else screen_ = kUpdateScreen, layout();
     if (r.ok && !SDL_getenv("MW3_UPDATE_NO_RESTART")) {  // checks keep this launcher
       const std::string next = update_file_ ? *update_file_ : std::string();
       if (!next.empty() && !start_detached(next)) status_ = "Installed. Start the BattleTech launcher again.";
@@ -4694,6 +4910,14 @@ void Launcher::activate(int id) {
     if (!get_original(g)) screen_ = kMain, layout();
     return;
   }
+  if (id >= kUpdateTick && id < kUpdateTick + static_cast<int>(upd_rows_.size()) && upd_box_ == kAskBox) {  // a row ticked or not
+    sounds_.play(Sounds::kSelect);
+    UpdateRow& r = upd_rows_[id - kUpdateTick];
+    if (r.running) return;
+    r.ticked = !r.ticked, upd_focus_ = id;
+    std::printf("mw3: launcher: update all: %s %s\n", r.name.c_str(), r.ticked ? "ticked" : "unticked");
+    return layout();
+  }
   if (id >= kGameInstall && id < kGameInstall + upgrades::update::game_count()) return install_game(id - kGameInstall);
   if (id >= kGameUpdate && id < kGameUpdate + upgrades::update::game_count()) return install_game(id - kGameUpdate);
   if (id >= kKitPlay && id < kKitPlay + upgrades::update::game_count()) {
@@ -4783,7 +5007,7 @@ void Launcher::activate(int id) {
       from_files_ = false, screen_ = kMain, layout();
       break;
     case kUpdateNotNow:
-      update_box_ = false, status_.clear(), screen_ = kMain, layout();
+      status_.clear(), screen_ = kMain, layout();
       break;
     case kUpdateGo: {  // the platform's package and SHA256SUMS on the worker, the package checked against its line
       if (!update_) break;
@@ -4819,7 +5043,7 @@ void Launcher::activate(int id) {
         *file = in.restart;
         return r;
       });
-      screen_ = kWorking, layout();
+      screen_ = upd_box_ == kRunBox ? kMain : kWorking, layout();  // UPDATE ALL's: its box shows it
       break;
     }
     case kSelfUpdate:  // the start's newer release: its notes and the question, as UPDATES would show them
@@ -4828,25 +5052,40 @@ void Launcher::activate(int id) {
       show_update();
       break;
     case kUpdates:
-      if (self_update_) activate(kSelfUpdate);  // UPDATE AVAILABLE <v>
+      if (work_ || upd_box_ != kNoBox) break;
+      if (update_count() > 0) open_update_box();  // UPDATE ALL (N)
       else recheck();
       break;
-    case kUpdateLauncher:
-      if (!self_update_ || work_) break;
-      update_box_ = false, update_ = self_update_, read_update_notes(), activate(kUpdateGo);
-      break;
     case kUpdateAll:
-      if (!self_update_ || work_) break;
-      update_box_ = false, update_queue_ = game_updates(), update_queue_self_ = true;
-      {  // one bar for them all: each game's update, the launcher's last
-        std::vector<job::Part> parts;
-        for (int i : update_queue_) parts.push_back(game_part(i, upgrades::update::game_info(upgrades::update::game_at(i)).name));
-        const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
-        parts.push_back({"launcher", "the launcher", a ? static_cast<uint64_t>(a->size) : 0});
-        start_job("Updates", std::move(parts));
-      }
-      next_update();
+      update_all_go();
       break;
+    case kUpdateLauncher:  // after a failure, the launcher's update on its own
+      if (upd_box_ != kEndBox || work_ || !self_update_) break;
+      upd_launcher_go_ = true, upd_box_ = kRunBox;
+      if (!job_) {
+        const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
+        start_job("The BattleTech launcher", {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
+      }
+      update_next();
+      break;
+    case kUpdateCancel:
+      if (upd_box_ == kRunBox) {
+        if (work_) work_->cancel = true;  // the one at work stops; the rest are canceled with it (update_row_done)
+        break;
+      }
+      upd_box_ = kNoBox, upd_rows_.clear(), layout();
+      break;
+    case kUpdateClose: {  // what was updated, on the status line
+      std::string done, failed;
+      for (const UpdateRow& r : upd_rows_) {
+        if (r.state == UpdateRow::kDone) done += (done.empty() ? "" : ", ") + r.name + " " + r.to;
+        if (r.state == UpdateRow::kFailed) failed += (failed.empty() ? "" : ", ") + r.name;
+      }
+      status_ = (done.empty() ? std::string() : "Updated: " + done + ".") + (failed.empty() ? "" : (done.empty() ? "" : " ") + std::string("Not updated: ") + failed + ".");
+      status_good_ = failed.empty();
+      upd_box_ = kNoBox, upd_rows_.clear(), layout();
+      break;
+    }
     case kPm:
       if (gone(1)) return layout();
       if (o_.pm_bin.empty()) break;
@@ -5028,7 +5267,7 @@ void Launcher::nav(int action) {
   } else if (action == 2 && at >= 0 && at < n && buttons_[at].enabled) {
     activate(buttons_[at].id);
   } else if (action == 3) {
-    activate(screen_ != kMain ? kBack : update_box_ ? kUpdateNotNow : kQuit);
+    activate(screen_ != kMain ? kBack : upd_box_ == kEndBox ? kUpdateClose : upd_box_ != kNoBox ? kUpdateCancel : kQuit);
   }
 }
 
@@ -5158,7 +5397,7 @@ LauncherChoice Launcher::run() {
       update_ = std::make_shared<upgrades::update::Verdict>(check_for_updates(MW3_VERSION));
       if (update_->kind == upgrades::update::Verdict::kNewer) show_update();
     }
-    if (o_.screen == "updatebox") recheck();  // CHECK FOR UPDATES pressed (MW3_UPDATE_API)
+    if (o_.screen == "updatebox") upd_open_after_check_ = true, recheck();  // CHECK FOR UPDATES, then UPDATE ALL (N) pressed (MW3_UPDATE_API)
     if (o_.screen == "disc") status_ = "No disc in a drive. Pick its image (.cue .iso), a download (.zip) or any file of the disc.";
     if (o_.screen.rfind("game:", 0) == 0)  // a game's page (its gear): "game:" and its key
       for (int i = 0; i < upgrades::update::game_count(); ++i)
@@ -5386,6 +5625,7 @@ LauncherChoice Launcher::run() {
       else install_game(g);
     }
     auto_original();
+    update_hooks();
     if (const char* name = SDL_getenv("MW3_LAUNCHER_PRESS"); name && !press_done_ && screen_ == kMain) {  // work too: a card's CANCEL  // checks: a button by its log name, once it can be
       const char* when = SDL_getenv("MW3_LAUNCHER_PRESS_WHEN");  // checks: and once that file is there
       std::error_code ec;
@@ -5424,7 +5664,8 @@ LauncherChoice Launcher::run() {
     // (2026-11-28: under load a mirror download outlasted 300 frames and the run ended mid-update, nothing installed).
     // MW3_LAUNCHER_FRAMES_HOLD=checks (checks that read a check's answer; mech3-re's launcher reads it alike): also not
     // while the start checks run (the launcher's own, the games') or work they started. Off, a stalled check is quit on.
-    const bool pressing = SDL_getenv("MW3_LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && games_check_) || work_ || job_);
+    const bool pressing = (SDL_getenv("MW3_LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && games_check_) || work_ || job_)) ||
+                          (SDL_getenv("MW3_LAUNCHER_UPDATE_ALL") && (work_ || upd_box_ == kRunBox || (!upd_hooked_ && update_count() > 0)));  // UPDATE ALL's run, to its end
     // MW3_LAUNCHER_FRAMES_HOLD=running (checks that read a started game's end, 2026-11-30): also not while a game it
     // started runs; under load one outlived the frames and its end went unlogged. A comma joins the two ("checks,running").
     const char* hold = SDL_getenv("MW3_LAUNCHER_FRAMES_HOLD");

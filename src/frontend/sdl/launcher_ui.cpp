@@ -214,9 +214,9 @@ struct Renderer : Rml::RenderInterface {
 
 }  // namespace
 
-UpdatesButton updates_button(bool checking, const std::string& newer_version, bool busy) {
+UpdatesButton updates_button(bool checking, int updates, bool busy) {
   if (checking) return {"CHECKING...", "flat updates", false, false};
-  if (!newer_version.empty()) return {"UPDATE AVAILABLE " + newer_version, "amber updates pulse", !busy, true};
+  if (updates > 0) return {"UPDATE ALL (" + std::to_string(updates) + ")", "amber updates pulse", !busy, true};
   return {"CHECK FOR UPDATES", "flat updates", !busy, false};
 }
 
@@ -235,6 +235,10 @@ namespace {
 // A button's markup: the one place it is written.
 Rml::String markup(const UiButton& b) {
   auto enc = [](const std::string& s) { return Rml::StringUtilities::EncodeRml(s); };
+  if (b.kind.rfind("tick", 0) == 0)  // UPDATE ALL's row: its box (ticked: the check), the name, its versions, the words at its end
+    return "<btn i=\"" + std::to_string(b.i) + "\" class=\"" + b.kind + (b.on ? "" : " off") + "\"><div class=\"mark\"><img src=\"check.png?13\"/></div>" +
+           "<fit class=\"label\" least=\"11\" keep=\"3\" text=\"" + enc(b.label) + "\"/><fit class=\"ver\" least=\"11\" text=\"" + enc(b.sub) +
+           "\"/><fit class=\"state\" least=\"10\" text=\"" + enc(b.right) + "\"/></btn>";
   std::string s = "<btn i=\"" + std::to_string(b.i) + "\" class=\"" + b.kind + (b.on ? "" : " off") + (b.sub.empty() ? "" : " two") + "\">";
   if (b.kind == "gear") return s + "<img src=\"cog.png?21\"/></btn>";
   if (b.kind == "seg") return s + "<div class=\"divider\"/><img src=\"download.png?17\"/><div class=\"word\">UPDATE</div></btn>";
@@ -292,7 +296,9 @@ struct LauncherUi::Impl {
     if (!c) return false;
     if (auto h = c.RegisterStruct<UiLine>()) h.RegisterMember("text", &UiLine::text), h.RegisterMember("kind", &UiLine::kind), h.RegisterMember("keep", &UiLine::keep);
     c.RegisterArray<std::vector<UiLine>>();
-    if (auto h = c.RegisterStruct<UiItem>()) h.RegisterMember("name", &UiItem::name), h.RegisterMember("version", &UiItem::version);
+    if (auto h = c.RegisterStruct<UiItem>())
+      h.RegisterMember("name", &UiItem::name), h.RegisterMember("version", &UiItem::version), h.RegisterMember("state", &UiItem::state),
+          h.RegisterMember("kind", &UiItem::kind);
     c.RegisterArray<std::vector<UiItem>>();
     c.RegisterArray<std::vector<std::string>>();
     if (auto h = c.RegisterStruct<UiPanel>()) {

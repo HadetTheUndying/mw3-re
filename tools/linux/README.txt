@@ -40,8 +40,9 @@ Each game has a panel in the list, its button at the right.
   PLAY starts, LINK A COPY ALREADY INSTALLED, INSTALL FROM A DOWNLOADED FILE
   (a game's download from anywhere, checked against a SHA256SUMS file beside
   it when there is one) and UNINSTALL.
-- CHECK FOR UPDATES asks again for the launcher and every game; when the
-  launcher itself has a new version, UPDATE LAUNCHER installs it.
+- CHECK FOR UPDATES asks again for the launcher and every game. When updates
+  are found it turns into UPDATE ALL, which lists them (untick any to leave)
+  and installs them in one go, the launcher last.
 - The launcher stays open while a game runs: the game's button says
   RUNNING until it closes, and other games can be started meanwhile.
 - MechWarrior 1 Remake plays from MechWarrior 3's and Pirate's Moon's game

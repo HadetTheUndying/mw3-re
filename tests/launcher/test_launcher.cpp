@@ -1004,14 +1004,21 @@ TEST(sdl_program_launcher_rechecks_while_open) {
     std::printf("  %s: %s\n", c.name, at == std::string::npos ? "(nothing said)" : r.log.substr(at + 19, r.log.find('\n', at) - at - 19).c_str());
     EXPECT(r.exited && has(before, "launcher: ") && !has(before, "PIRATE'S MOON UPDATE") && has(after, "CHECK FOR UPDATES, QUIT\n"));
     EXPECT(has(after, "PIRATE'S MOON UPDATE, ") == c.game && has(after, "UPDATE AVAILABLE 98.1.0") == c.launcher);
-    EXPECT(has(after, "launcher: updates: Ready to update: Pirate's Moon 1.2.5.\n") == c.game);
+    // Each found named on the status line, the launcher last; the button counts them (2026-11-30: UPDATE ALL (N)).
+    EXPECT(has(after, c.launcher ? "launcher: updates: Ready to update: Pirate's Moon 1.2.5, the BattleTech launcher 98.1.0.\n"
+                                 : "launcher: updates: Ready to update: Pirate's Moon 1.2.5.\n") == c.game);
+    EXPECT(has(after, "launcher: updates: Ready to update: the BattleTech launcher 98.1.0.\n") == (c.launcher && !c.game));
     EXPECT(has(after, "launcher: updates: Everything is up to date.\n") == (!c.game && !c.launcher));
-    EXPECT(has(after, "UPDATE AVAILABLE 98.1.0, QUIT, UPDATE ALL, UPDATE LAUNCHER, NOT NOW\n") == c.launcher);
-    EXPECT(has(after, "screen work") == c.all && !has(r.log, "Downloaded and checked") && !has(after, "launcher: update: Could not"));
-    if (c.all) {  // Pirate's Moon's failed download ended it, on the games, the launcher not asked for
-      const size_t work = std::min(after.find("screen work"), after.size());  // none: the check below fails, the run goes on
-      std::printf("    %s\n", after.substr(work, 600).c_str());
-      EXPECT(work < after.size() && has(after.substr(work), "screen main: "));
+    const int n = (c.game ? 1 : 0) + (c.launcher ? 1 : 0);
+    EXPECT(has(after, n ? ("UPDATE ALL (" + std::to_string(n) + "), QUIT\n").c_str() : "CHECK FOR UPDATES, QUIT\n"));
+    EXPECT(has(after, "[x] ") == c.all && !has(after, "UPDATE ALL?") && !has(after, "NOT NOW"));  // nothing opens by itself
+    EXPECT(!has(after, "screen work") && !has(r.log, "Downloaded and checked") && !has(after, "launcher: update: Could not"));
+    if (c.all) {  // Pirate's Moon's download failed; after a failure the launcher waits for UPDATE LAUNCHER
+      const size_t box = std::min(after.find("pressed UPDATE ALL (2)"), after.size());
+      std::printf("    %s\n", after.substr(box, 900).c_str());
+      EXPECT(has(after, "screen main: ") && has(after, ", UPDATE ALL (2), QUIT, [x] Pirate's Moon, [x] BattleTech launcher, UPDATE ALL, CANCEL\n"));
+      EXPECT(has(after, "update all: Pirate's Moon 1.2.5: failed: ") && has(after, ", UPDATE LAUNCHER, CLOSE\n"));
+      EXPECT(has(after, "; BattleTech launcher 98.1.0: not yet: it restarts\n") && !has(after, "BattleTech launcher 98.1.0: at work"));
       EXPECT(has(after, "job: Updates: game:pm 0.0 MB, launcher 0.0 MB (0.0 MB in all)") && has(after, "job: ended at "));  // one bar for them all
     }
     if (!check::failures) fs::remove_all(d, ec);
@@ -2822,7 +2829,7 @@ TEST(sdl_program_launcher_takes_a_catalog_while_open) {
     const std::vector<std::pair<std::string, std::string>> env{
         {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/served.json"},
         {"MW3_SOURCES_FILE", dir + "/sources.json"}, {"MW3_UPDATE_API", "file://" + dir + "/update.json"}, {"MW3_LAUNCHER_UPDATE_GO", "1"},
-        {"MW3_LAUNCHER_NAV", "next,prev,prev,press"},  // CHECK FOR UPDATES, then its box's UPDATE LAUNCHER
+        {"MW3_LAUNCHER_NAV", "next,prev,prev,press"},  // CHECK FOR UPDATES, then UPDATE ALL (1)'s box, the launcher ticked
         {"MW3_UPDATE_TARGET", target}, {"MW3_LAUNCHER_FRAMES", "600"}, {"MW3_NO_IMPORT", "1"}, {"TMPDIR", sys_tmp}, {"MW3_PM_BIN", ""},
         {"MW3_MW1_BIN", ""}, {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
     const char* tmp_was = std::getenv("TMPDIR");
@@ -3682,7 +3689,7 @@ TEST(sdl_program_launcher_checks_for_updates) {
   std::ofstream(dir / "broken.json") << "<html>API rate limit exceeded</html>";
   setenv("MW3_LAUNCHER_FRAMES", "240", 1);
   setenv("MW3_LAUNCHER_FRAMES_HOLD", "checks", 1);  // each run() reads the check's answer: not quit before it lands
-  setenv("MW3_LAUNCHER_NAV", "next,prev,prev,press", 1);  // MECHWARRIOR 3, then back round: QUIT, UPDATES
+  setenv("MW3_LAUNCHER_NAV", "next,prev,prev,press", 1);  // MECHWARRIOR 3, then back round: QUIT, UPDATES (CHECK FOR UPDATES)
   unsetenv("MW3_PM_BIN");
   // `name`: one list, or two as the backup's and GitHub's ("older|newer"; "missing" answers nothing).
   auto run = [&](const char* spec) {
@@ -3719,17 +3726,19 @@ TEST(sdl_program_launcher_checks_for_updates) {
     const size_t at = text.find("launcher: update: ");
     const std::string said = at == std::string::npos ? "(none)" : text.substr(at + 18, text.find('\n', at) - at - 18);
     std::printf("  %s: %s\n", spec, said.c_str());
+    // MW3_LAUNCHER_UPDATE_GO: UPDATE ALL (1)'s box with the launcher ticked, its UPDATE ALL pressed (2026-11-30).
+    const char* box = "UPDATE ALL (1), QUIT, [x] BattleTech launcher, UPDATE ALL, CANCEL\n";
     if (refused)
-      EXPECT(text.find("UPDATE AVAILABLE 98.1.0, QUIT, UPDATE LAUNCHER, NOT NOW\n") != std::string::npos &&
+      EXPECT(text.find(box) != std::string::npos &&
              text.find("its SHA256SUMS is not signed") != std::string::npos && text.find("Downloaded and checked") == std::string::npos);
     else if (is_newer)  // sitting 2: the notes and the question
-      EXPECT(text.find("UPDATE AVAILABLE 98.1.0, QUIT, UPDATE LAUNCHER, NOT NOW\n") != std::string::npos &&  // the box over the games
+      EXPECT(text.find(box) != std::string::npos &&  // the box over the games
              text.find("update notes: Fixes\n") != std::string::npos && text.find("update notes: \xe2\x80\xa2 Lasers hit again\n") != std::string::npos &&
              text.find("update notes: \xe2\x80\xa2 The c1m2 crash\n") != std::string::npos &&
              text.find("launcher: update: Downloaded and checked: " + ours + ".\n") != std::string::npos &&
              text.find("cannot replace itself") != std::string::npos);  // run from the build, not an app or an AppImage: refused
     else
-      EXPECT(text.find("UPDATE LAUNCHER") == std::string::npos && text.find("screen update:") == std::string::npos);
+      EXPECT(text.find("UPDATE ALL (") == std::string::npos && text.find("screen update:") == std::string::npos);
     return said;
   };
   EXPECT(run("newer").rfind("MechWarrior 3 Rebuild 98.1.0 is out (this is ", 0) == 0);
@@ -3753,16 +3762,34 @@ TEST(sdl_program_launcher_checks_for_updates) {
 // reads as none (the status line says it). The pulse: a 2 s cycle by the clock alone, readable at its low point.
 TEST(launcher_updates_button_by_state) {
   using sdlfe::updates_button;
-  const sdlfe::UpdatesButton none = updates_button(false, "", false), checking = updates_button(true, "", false);
-  const sdlfe::UpdatesButton found = updates_button(false, "2.3.2", false), busy = updates_button(false, "2.3.2", true);
-  const sdlfe::UpdatesButton found_checking = updates_button(true, "2.3.2", false);
+  const sdlfe::UpdatesButton none = updates_button(false, 0, false), checking = updates_button(true, 0, false);
+  const sdlfe::UpdatesButton one = updates_button(false, 1, false), twelve = updates_button(false, 12, false), busy = updates_button(false, 3, true);
+  const sdlfe::UpdatesButton found_checking = updates_button(true, 3, false);
   auto pulses = [](const sdlfe::UpdatesButton& b) { return std::string(b.kind).find("pulse") != std::string::npos; };
   EXPECT(none.label == "CHECK FOR UPDATES" && none.on && !none.opens_update && !pulses(none));
   EXPECT(checking.label == "CHECKING..." && !checking.on && !checking.opens_update && !pulses(checking));
-  EXPECT(found.label == "UPDATE AVAILABLE 2.3.2" && found.on && found.opens_update && pulses(found));
-  EXPECT(std::string(found.kind).find("amber") != std::string::npos && std::string(none.kind).find("updates") != std::string::npos);
+  EXPECT(one.label == "UPDATE ALL (1)" && one.on && one.opens_update && pulses(one) && twelve.label == "UPDATE ALL (12)");
+  EXPECT(std::string(one.kind).find("amber") != std::string::npos && std::string(none.kind).find("updates") != std::string::npos);
   EXPECT(!busy.on && busy.opens_update && pulses(busy));  // something running: shown, not pressable
   EXPECT(found_checking.label == "CHECKING..." && !pulses(found_checking));
+  // One width for every state (176 dp, launcher.rcss: QUIT never moves), and "UPDATE ALL (12)" fits it at the amber
+  // label's own 18 dp, the title font (its padding 7 dp a side and its 1 dp border off): no smaller step needed.
+  const std::string rcss = [] {
+    std::ifstream f(std::string(MW3_ASSETS_FOR_TESTS) + "/launcher/ui/launcher.rcss");
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  }();
+  EXPECT(has(rcss, "#row btn.updates { width: 176dp; }") && !has(rcss, "btn.updates.pulse { width"));
+  if (TTF_Init()) {
+    TTF_Font* f = TTF_OpenFont((std::string(MW3_ASSETS_FOR_TESTS) + "/launcher/font.ttf").c_str(), 72.0f);  // 4 px a dp
+    EXPECT(f != nullptr);
+    for (const char* label : {"CHECK FOR UPDATES", "UPDATE ALL (9)", "UPDATE ALL (12)"}) {
+      int w = 0, h = 0;
+      EXPECT(f && TTF_GetStringSize(f, label, 0, &w, &h));
+      std::printf("  %s: %.1f dp of 160 at 18 dp\n", label, w / 4.0);
+      EXPECT(w > 0 && w / 4.0 <= 160);
+    }
+    if (f) TTF_CloseFont(f);
+  }
 
   using sdlfe::update_pulse;
   EXPECT(update_pulse(0) == 0.0f && update_pulse(1000) == 1.0f && std::fabs(update_pulse(500) - 0.5f) < 1e-4f);
@@ -3831,15 +3858,16 @@ TEST(sdl_program_launcher_update_button_pulses) {
   const Counted low = shot("found_low", "newer.json", "0"), high = shot("found_high", "newer.json", "1000");
   const Counted none = shot("none", "older.json", "0");
   EXPECT(low.ok && high.ok && none.ok);
-  EXPECT(has(low.log, "UPDATE AVAILABLE 98.1.0, QUIT\n") && has(none.log, "CHECK FOR UPDATES, QUIT\n"));
-  EXPECT(!has(low.log, "UPDATE AVAILABLE 98.1.0, UPDATE AVAILABLE"));  // one button, no header pill
+  EXPECT(has(low.log, ", UPDATE ALL (1), QUIT\n") && has(none.log, "CHECK FOR UPDATES, QUIT\n"));
+  EXPECT(!has(low.log, "UPDATE ALL (1), UPDATE ALL (1)") && !has(low.log, "[x] "));  // one button, no header pill; nothing opened
   EXPECT(low.low > 500 && low.high == 0 && high.high > 500 && high.low == 0);
   EXPECT(none.low == 0 && none.high == 0);
 }
 
-// CHECK FOR UPDATES' box (2026-11-29, the owner: centred lines of different lengths looked bad): a list flush left, each
-// name and its version apart, the versions in one amber column. Drawn with the launcher and two games to update (names
-// of different lengths); each line of the list read from the shot: its light text's left edge, its amber's.
+// UPDATE ALL's box (2026-11-29, the owner: centered lines of different lengths looked bad; 2026-11-30 its rows ticked):
+// a list flush left, each name and its versions apart, the versions in one amber column, each row ticked. Drawn with
+// the launcher and two games to update (names of different lengths); each line of the list read from the shot: its
+// light text's left edge, its amber's right of the name (the tick, amber too, is left of it).
 TEST(sdl_program_launcher_update_box_lists_flush_left) {
   namespace fs = std::filesystem;
   std::error_code ec;
@@ -3875,7 +3903,8 @@ TEST(sdl_program_launcher_update_box_lists_flush_left) {
   EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
   std::ifstream f(dir + "/shot.log");
   const std::string log((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-  EXPECT(has(log, "launcher: updates: Ready to update: Pirate's Moon 1.2.5, MechWarrior 1 Remake 1.0.9.\n"));
+  EXPECT(has(log, "launcher: updates: Ready to update: Pirate's Moon 1.2.5, MechWarrior 1 Remake 1.0.9, the BattleTech launcher 98.1.0.\n"));
+  EXPECT(has(log, ", UPDATE ALL (3), QUIT, [x] Pirate's Moon, [x] MechWarrior 1 Remake, [x] BattleTech launcher, UPDATE ALL, CANCEL\n"));
   // The cover dims all else: what is bright is the box's. A line: a band of rows under 25 pixels high with light text
   // (the title is amber alone; a button is taller).
   struct Line { int top, bottom, light_left = 9999, light_right = -1, amber_left = 9999; };
@@ -3900,11 +3929,20 @@ TEST(sdl_program_launcher_update_box_lists_flush_left) {
     if (any && top < 0) top = y;
     if (any || top < 0) continue;
     Line l{top, y};
+    int name_right = -1;  // the name: the first run of light text, up to a gap wider than a space
     for (int yy = top; yy < y; ++yy)
-      for (int x = box_left; x < box_right; ++x) {
-        if (light(px(x, yy))) l.light_left = std::min(l.light_left, x), l.light_right = std::max(l.light_right, x);
+      for (int x = box_left; x < box_right; ++x)
+        if (light(px(x, yy))) l.light_left = std::min(l.light_left, x);
+    for (int x = l.light_left, gap = 0; x < box_right && gap < 24; ++x) {
+      bool ink = false;
+      for (int yy = top; yy < y && !ink; ++yy) ink = light(px(x, yy));
+      gap = ink ? 0 : gap + 1;
+      if (ink) name_right = x;
+    }
+    l.light_right = name_right;
+    for (int yy = top; yy < y; ++yy)
+      for (int x = name_right + 1; name_right >= 0 && x < box_right; ++x)
         if (amber(px(x, yy))) l.amber_left = std::min(l.amber_left, x);
-      }
     if (y - top < 25 && l.light_right >= 0) lines.push_back(l);
     top = -1;
   }
@@ -4593,6 +4631,232 @@ TEST(sdl_program_launcher_counts_updates) {
     EXPECT(has(args, ("\n--user-agent\nMW3-Rebuild-launcher/" + version + "\n").c_str()) && !has(args, "\n--user-agent\nMW3-Rebuild-launcher\n"));
     EXPECT(!fs::exists(dir + "/played", ec));
   }
+  shutdown(srv, SHUT_RDWR), close(srv);
+  server.join();
+  if (!check::failures) fs::remove_all(base, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+// UPDATE ALL (2026-11-30, the owner; docs/launcher.md, Update all), with three stand-in games of a test catalog
+// installed at 0.1.0 and 0.2.0 out for each, and a newer launcher: A's download fails its check, B's goes in, C runs
+// (its PLAY pressed first: its row can't be ticked). A failure doesn't stop the rest; each update is counted as its own
+// UPDATE would be (one request, via=launcher); after a failure the launcher waits for UPDATE LAUNCHER (its download
+// then fails here: file:///nowhere). With nothing failed it goes straight on, last. A game unticked is left; CANCEL
+// stops the one at work and the rest with it.
+TEST(sdl_program_launcher_updates_all) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string base = std::string(MW3_TEST_TMP) + "/launcher_update_all";
+  fs::remove_all(base, ec);
+  fs::create_directories(base, ec);
+  auto read = [](const std::string& f) {
+    std::ifstream in(f, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  // The stand-in counts server: every request kept, 204 for each.
+  const int srv = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in a{};
+  a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK), a.sin_port = 0;
+  EXPECT(srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(srv, 8) == 0);
+  socklen_t al = sizeof a;
+  getsockname(srv, reinterpret_cast<sockaddr*>(&a), &al);
+  const int port = ntohs(a.sin_port);
+  std::mutex mu;
+  std::vector<std::string> asked;
+  std::thread server([&] {
+    for (;;) {
+      const int c = accept(srv, nullptr, nullptr);
+      if (c < 0) return;
+      std::string req;
+      char buf[2048];
+      while (req.find("\r\n\r\n") == std::string::npos) {
+        const ssize_t got = recv(c, buf, sizeof buf, 0);
+        if (got <= 0) break;
+        req.append(buf, static_cast<size_t>(got));
+      }
+      {
+        std::lock_guard<std::mutex> l(mu);
+        asked.push_back(req.substr(0, req.find("\r\n")));
+      }
+      const char* reply = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+      send(c, reply, std::strlen(reply), 0);
+      close(c);
+    }
+  });
+  std::atomic<bool> stop{false};
+  const auto pipe_was = std::signal(SIGPIPE, SIG_IGN);
+  auto at = [](const std::string& log, const std::string& s) { return log.find(s); };
+#if defined(__APPLE__)
+  const std::string tail = "-mac.dmg";
+#else
+  const std::string tail = "-x86_64.AppImage";
+#endif
+  struct Case {
+    const char* name;
+    bool running;        // C's PLAY pressed first, UPDATE ALL once it runs
+    bool go_launcher;    // the end's UPDATE LAUNCHER pressed
+    const char* untick;  // MW3_LAUNCHER_UPDATE_UNTICK ("" none)
+    bool cancel;         // B served slowly, CANCEL while it comes
+  };
+  const Case cases[] = {
+      {"fail", true, false, "", false},
+      {"launcher_go", true, true, "", false},
+      {"no_fail", false, false, "bta", false},
+      {"cancel", false, false, "", true},
+  };
+  for (const Case& c : cases) {
+    const std::string dir = base + "/" + c.name;
+    for (const char* d : {"/api", "/games", "/wd/music", "/tmp", "/rel"}) fs::create_directories(dir + d, ec);
+    std::ofstream(dir + "/wd/music/track02.wav") << "x";
+    std::ofstream(dir + "/games/rebuild-games.txt") << "# the launcher's games folder\n";
+    for (const char* repo : {"mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
+      std::ofstream(dir + "/api/" + repo + ".json") << "[]";
+    std::string games;
+    std::thread feeder;
+    for (const char* key : {"bta", "btb", "btc"}) {
+      const std::string k = key, up = std::string("GAME ") + static_cast<char>(std::toupper(key[2]));
+      // Its program: its status; C, started, runs until the test stops it.
+      const std::string sh = "#!/bin/sh\nif [ \"$1\" = --status ]; then echo '{\"kit\": 1, \"game\": \"" + k + "\", \"version\": \"0.1.0\", \"files\": "
+                             "{\"state\": \"ready\", \"where\": \"" + dir + "\"}, \"first_run\": {\"pending\": []}, \"needs\": []}'; exit 0; fi\n"
+                             ": > '" + dir + "/" + k + "-started'\nwhile [ ! -f '" + dir + "/stop' ]; do sleep 0.1; done\nexit 0\n";
+      fs::create_directories(dir + "/games/" + k, ec);
+      std::ofstream(dir + "/games/" + k + "/rebuild-game.txt") << "game=" << k << "\ntag=" << k << "-v0.1.0\nfrom=github\n";
+      std::ofstream(dir + "/games/" + k + "/" + k) << sh;
+      fs::permissions(dir + "/games/" + k + "/" + k, fs::perms::owner_all);
+      const std::string zip = dir + "/rel/" + k + "-v0.2.0-test.zip";
+      {
+        archive* z = archive_write_new();
+        archive_write_set_format_zip(z);
+        archive_write_open_filename(z, zip.c_str());
+        archive_entry* e = archive_entry_new();
+        archive_entry_set_pathname(e, key);
+        std::string big = sh + "# ";  // B's slow one takes a while: 400 KB the zip can't shrink, after its exit
+        for (uint32_t x = 12345, n = 0; n < (c.cancel && k == "btb" ? 400000u : 10u); ++n) x = x * 1103515245u + 12345u, big += static_cast<char>(x >> 24);
+        big += "\n";
+        archive_entry_set_size(e, static_cast<la_int64_t>(big.size()));
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_perm(e, 0755);
+        archive_write_header(z, e);
+        archive_write_data(z, big.data(), big.size());
+        archive_entry_free(e);
+        archive_write_close(z);
+        archive_write_free(z);
+      }
+      const std::string zbytes = read(zip);
+      // A's sum is wrong: its download fails its check.
+      const std::string sum = k == "bta" ? std::string(64, '0') : rekit::sha256_hex(reinterpret_cast<const uint8_t*>(zbytes.data()), zbytes.size());
+      std::ofstream(dir + "/rel/" + k + "-SHA256SUMS") << sum << "  " << k << "-v0.2.0-test.zip\n";
+      std::string url = "file://" + zip;
+      if (c.cancel && k == "btb") {  // served slowly through a FIFO
+        const std::string fifo = dir + "/rel/btb-slow.zip";
+        EXPECT(::mkfifo(fifo.c_str(), 0600) == 0);
+        url = "file://" + fifo;
+        feeder = std::thread([&stop, fifo, zbytes] {
+          int fd = -1;
+          while (!stop && (fd = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK)) < 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+          if (fd < 0) return;
+          ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+          for (size_t at = 0; at < zbytes.size() && !stop; at += 4096) {
+            if (::write(fd, zbytes.data() + at, std::min<size_t>(4096, zbytes.size() - at)) < 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+          }
+          ::close(fd);
+        });
+      }
+      std::ofstream(dir + "/api/" + k + "-re.json")
+          << "[{\"tag_name\": \"" << k << "-v0.2.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"" << k
+          << "-v0.2.0-test.zip\", \"size\": " << zbytes.size() << ", \"browser_download_url\": \"" << url << "\"}, {\"name\": \"SHA256SUMS\", "
+          << "\"size\": 10, \"browser_download_url\": \"file://" << dir << "/rel/" << k << "-SHA256SUMS\"}]}]";
+      games += std::string(games.empty() ? "" : ", ") + "{\"key\": \"" + k + "\", \"family\": \"bt\", \"order\": " + std::to_string(7 + (key[2] - 'a')) +
+               ", \"state\": \"released\", \"name\": \"Game " + static_cast<char>(std::toupper(key[2])) + "\", \"title\": \"" + up + "\", \"heading\": \"H\", " +
+               "\"button\": \"" + up + "\", \"description\": \"A line.\", \"repo\": \"" + k + "-re\", \"tag_prefix\": \"" + k + "-v\", \"program\": \"" + k +
+               "\", \"assets\": {\"windows\": \"{tag}-test.zip\", \"mac\": \"{tag}-test.zip\", \"linux\": \"{tag}-test.zip\"}, \"badge\": \"badge_mw3.png\", "
+               "\"min_launcher\": \"1.5.2\"}";
+    }
+    std::ofstream(dir + "/catalog.json") << "{\"catalog\": 1, \"revision\": 4, \"counts\": \"https://reverse-engineered.com/launcher/hit\", "
+                                         << "\"families\": [{\"key\": \"bt\", \"name\": \"BattleTech\", \"order\": 4}], \"games\": [" << games << "]}";
+    std::ofstream(dir + "/api/launcher.json")
+        << "[{\"tag_name\": \"v98.1.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"BattleTech-Launcher-98.1.0"
+        << tail << "\", \"size\": 1000, \"browser_download_url\": \"file:///nowhere/x\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, "
+        << "\"browser_download_url\": \"file:///nowhere/s\"}]}]";
+    std::vector<std::pair<std::string, std::string>> env{
+        {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/catalog.json"},
+        {"MW3_UPDATE_API", "file://" + dir + "/api/launcher.json"}, {"MW3_LAUNCHER_FRAMES", "300"}, {"MW3_LAUNCHER_FRAMES_HOLD", "checks,running"},
+        {"MW3_LAUNCHER_UPDATE_ALL", "1"}, {"MW3_NO_IMPORT", "1"}, {"TMPDIR", dir + "/tmp"}, {"MW3_COUNTS_TO", "http://127.0.0.1:" + std::to_string(port) + "/hit"},
+        {"MW3_DOWNLOAD_LOCAL_HTTP", "1"}, {"MW3_PM_BIN", ""}, {"MW3_MW1_BIN", ""}, {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
+    if (c.running) env.push_back({"MW3_LAUNCHER_PRESS", "GAME C"}), env.push_back({"MW3_LAUNCHER_UPDATE_WHEN", dir + "/btc-started"});
+    if (c.go_launcher) env.push_back({"MW3_LAUNCHER_UPDATE_LAUNCHER", "1"});
+    if (*c.untick) env.push_back({"MW3_LAUNCHER_UPDATE_UNTICK", c.untick});
+    if (c.cancel) env.push_back({"MW3_LAUNCHER_CANCEL_AT", "game:btb"});
+    const char* tmp_was = std::getenv("TMPDIR");
+    const std::string tmp_keep = tmp_was ? tmp_was : "";
+    size_t before;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      before = asked.size();
+    }
+    for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
+    const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--window", "640x480", "--nosound", "--hidden"}, dir + "/launcher.log");
+    for (const auto& [k, v] : env) unsetenv(k.c_str());
+    if (tmp_was) setenv("TMPDIR", tmp_keep.c_str(), 1);
+    std::thread ender([&] {  // C stopped once the run has ended (or after a minute): FRAMES_HOLD=running then lets it go
+      for (int i = 0; i < 1200 && !has(read(dir + "/launcher.log"), c.go_launcher ? "BattleTech launcher 98.1.0: failed" : "update all: ended: "); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::ofstream(dir + "/stop") << "x";
+    });
+    int status = 0;
+    EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    ender.join();
+    stop = true;
+    if (feeder.joinable()) feeder.join();
+    stop = false;
+    std::vector<std::string> mine;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      for (size_t k = before; k < asked.size(); ++k)  // the games' (the launcher's own first start counts itself too)
+        if (has(asked[k], "&game=bt")) mine.push_back(asked[k]);
+    }
+    const std::string log = read(dir + "/launcher.log");
+    std::printf("update all, %s: %zu count(s)\n", c.name, mine.size());
+    for (const std::string& r : mine) std::printf("    %s\n", r.c_str());
+    for (const char* what : {"update all: ", "pressed ", "job: Updates", "games: bt"})
+      for (size_t at = 0; (at = log.find(what, at)) != std::string::npos; ++at) std::printf("    %s\n", log.substr(at, log.find('\n', at) - at).c_str());
+    const std::string ended = [&] {
+      const size_t at = log.find("update all: ended: ");
+      return at == std::string::npos ? std::string() : log.substr(at + 19, log.find('\n', at) - at - 19);
+    }();
+    // The box asked first: each row ticked but a running game's, the launcher last.
+    if (c.running)
+      EXPECT(has(log, "update all: Game C 0.2.0 (running: can't be ticked)\n") &&
+             has(log, ", UPDATE ALL (4), QUIT, [x] Game A, [x] Game B, [ ] Game C, [x] BattleTech launcher, UPDATE ALL, CANCEL\n"));
+    EXPECT(has(log, "pressed UPDATE ALL (4)\n") && !has(log, "screen work"));  // the box shows the work, over the games
+    const std::string a_fail = "Game A 0.2.0: failed: ";
+    if (std::strcmp(c.name, "fail") == 0 || std::strcmp(c.name, "launcher_go") == 0) {
+      // A failed and B still went in after it; C was left as it runs; the launcher waits.
+      EXPECT(ended.rfind(a_fail, 0) == 0 && has(ended, "; Game B 0.2.0: done; Game C 0.2.0: skipped: it's running; BattleTech launcher 98.1.0: not yet: it restarts"));
+      EXPECT(at(log, "update all: Game A 0.2.0: failed") < at(log, "games: btb now btb-v0.2.0 at ") && !has(log, "games: bta now") && !has(log, "games: btc now"));
+      EXPECT(has(log, ", UPDATE LAUNCHER, CLOSE\n"));
+      EXPECT(mine.size() == 1 && !mine.empty() && mine[0].rfind("GET /hit?kind=update&game=btb&from=0.1.0&to=0.2.0&launcher=", 0) == 0 &&
+             has(mine[0], "&via=launcher&src=github HTTP/1.1"));  // one count, as B's own UPDATE's
+      EXPECT(has(log, "job: Updates: game:bta ") && has(log, ", game:btb ") && !has(log, "game:btc ") && has(log, ", launcher 0.0 MB ("));  // one bar
+      if (c.go_launcher)  // pressed: the launcher's own download (nowhere): its row failed, CLOSE alone
+        EXPECT(has(log, "pressed UPDATE LAUNCHER\n") && has(log, "update all: BattleTech launcher 98.1.0: at work") &&
+               has(log, "update all: BattleTech launcher 98.1.0: failed: ") && has(log, "QUIT, CLOSE\n"));
+      else
+        EXPECT(!has(log, "BattleTech launcher 98.1.0: at work"));
+    } else if (std::strcmp(c.name, "no_fail") == 0) {  // A unticked; B in; nothing failed: the launcher straight after, last
+      EXPECT(has(log, ", UPDATE ALL (4), QUIT, [ ] Game A, [x] Game B, [x] Game C, [x] BattleTech launcher, UPDATE ALL, CANCEL\n") && ended.rfind("Game A 0.2.0: left for now; Game B 0.2.0: done; Game C 0.2.0: done; ", 0) == 0);
+      EXPECT(at(log, "games: btc now btc-v0.2.0 at ") < at(log, "update all: BattleTech launcher 98.1.0: at work") && !has(log, "games: bta now"));
+      EXPECT(has(ended, "BattleTech launcher 98.1.0: failed: ") && !has(log, "UPDATE LAUNCHER"));
+      EXPECT(mine.size() == 2);
+    } else {  // CANCEL during B: B and everything after it canceled, nothing counted
+      EXPECT(has(log, "CANCEL pressed during game:btb") && ended.rfind(a_fail, 0) == 0);
+      EXPECT(has(ended, "; Game B 0.2.0: skipped: canceled; Game C 0.2.0: skipped: canceled; BattleTech launcher 98.1.0: skipped: canceled"));
+      EXPECT(mine.empty() && !has(log, "games: btb now") && !has(log, "games: btc now"));
+    }
+  }
+  std::signal(SIGPIPE, pipe_was);
   shutdown(srv, SHUT_RDWR), close(srv);
   server.join();
   if (!check::failures) fs::remove_all(base, ec);

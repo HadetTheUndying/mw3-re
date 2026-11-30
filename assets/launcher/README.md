@@ -98,3 +98,7 @@ seed 1, its default steps and guidance.
 airy high tick of brushed metal, quiet, close mic, dry, no reverb.", peak
 -9 dBFS) is no longer used. The game's own two peak at about -5 dBFS and last
 150-190 ms: these are softer and shorter on purpose.
+
+`check.png` (2026-11-30): UPDATE ALL's tick, a white checkmark on a clear
+ground at 130x110, drawn with PIL (two thick rounded strokes), not generated.
+The stylesheet tints it amber in a ticked row.

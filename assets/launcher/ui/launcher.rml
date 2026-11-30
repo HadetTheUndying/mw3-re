@@ -46,11 +46,14 @@
     </div>
   </div>
 
-  <!-- CHECK FOR UPDATES found a launcher: over the games -->
-  <div id="cover" data-if="screen == 'main' &amp;&amp; variant == 'updates'">
+  <!-- UPDATE ALL (N): over the games, which wait. Which ones (ticks), then each at work and how it went (items) -->
+  <div id="cover" data-if="screen == 'main' &amp;&amp; variant != ''">
     <div class="box">
       <div class="title">{{title}}</div>
-      <div class="list"><div class="item" data-for="l : items"><div class="name">{{l.name}}</div><div class="ver">{{l.version}}</div></div></div>
+      <div class="ticks" buttons="ticks"/>
+      <div class="list"><div class="item" data-for="l : items"><div class="name">{{l.name}}</div><div class="ver">{{l.version}}</div><fit data-attr-class="'state ' + l.kind" data-attr-text="l.state"/></div></div>
+      <div class="boxnote" data-if="text != ''">{{text}}</div>
+      <div class="bar" data-if="variant == 'updating'"><div class="done" data-style-width="fraction * 100 + '%'"/></div>
       <div class="buttons" buttons="box"/>
     </div>
   </div>
