@@ -20,7 +20,11 @@ all of the binary's tests. `status` shows what passed on the current code. `--fo
 binary), or one the ledger estimates at 30 minutes or more from each test's last recorded time, is refused unless
 it has a `--reason` too; the reason goes on its lines, and every line records the test's time (`secs`). The ledger is `$MW3_TEST_LEDGER`, else the machine's shared one (`KEEP_LEDGER` in the
 script), else `test-ledger.jsonl` in the build folder. The data the tests read is in the fingerprint too: every file
-under `assets/`, always, and under each `--data` path. The game install (`game/`) is not. It reads Ninja builds
+under `assets/`, always, and under each `--data` path. So are the scripts tests start (2026-11-30: a change to the
+kit's `files_manifest.py` left its test marked passed): every `.py`, `.ps1` and `.sh` under `tools/` and
+`extern/re-setup-kit/tools/`, all of them (which test starts which isn't recorded), the ledger itself left out. Editing
+any such script marks the binaries' tests "not run on this code"; as with any change, run only the tests it reaches.
+The game install (`game/`) is not. It reads Ninja builds
 only (configure with `cmake -S . -B build -G Ninja`), and covers the test binaries that take `MW3_TEST`, not the tests ctest runs as CMake scripts.
 `tools/test_ledger.py selftest` checks the tool itself.
 

@@ -20,7 +20,11 @@ resources (.rc, .manifest) stay out: CMake stamps git's describe into them. Path
 tree are taken relative to it, so every worktree and checkout of the same code
 shares a fingerprint. The data the tests read while running is part of it too:
 every file under the source tree's assets/ (when there is one) and under each
---data path. The player's install (game/) is not: it does not change.
+--data path. The player's install (game/) is not: it does not change. So are the
+scripts the tests start (the kit's files_manifest.py, a package check): every
+.py, .ps1 and .sh under the source tree's tools/ and the kit's
+(extern/re-setup-kit/tools/, or tools/ in the kit's own tree), all of them, as
+which test starts which isn't written down anywhere; the ledger itself is left out.
 
 `run` skips each requested test (all of the binary's, without --tests) whose
 last result on this fingerprint is a pass, runs the rest in one process through
@@ -180,6 +184,27 @@ def data_files(source, paths):
     return sorted(files)
 
 
+TOOL_SCRIPTS = ('.py', '.ps1', '.sh')
+TOOL_DIRS = ('tools', 'extern/re-setup-kit/tools')
+
+
+def tool_files(source):
+    """Every script under the tools folders the tests may start (TOOL_DIRS), this ledger and dot folders left out."""
+    files = set()
+    me = Path(__file__).resolve()
+    for t in TOOL_DIRS:
+        root = source / t
+        if not root.is_dir():
+            continue
+        for d, dirs, names in os.walk(root):
+            dirs[:] = [x for x in dirs if not x.startswith('.') and x != '__pycache__']
+            for n in names:
+                f = Path(d, n).resolve()
+                if n.endswith(TOOL_SCRIPTS) and not n.startswith('.') and f != me and n != me.name:
+                    files.add(str(f))
+    return sorted(files)
+
+
 def fingerprint(build, source, targets, data=()):
     """(fingerprint, test names found in the test binary's own sources)."""
     h = hashlib.sha256()
@@ -188,6 +213,9 @@ def fingerprint(build, source, targets, data=()):
     for f in data_files(source, data):
         rel = os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f
         h.update(f'data {rel}\t{hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n'.encode())
+    for f in tool_files(source):
+        rel = os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f
+        h.update(f'tool {rel}\t{hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n'.encode())
     for t in targets:
         h.update(b'target ' + t.encode() + b'\n')
         b = str(build.resolve()) + os.sep
@@ -444,6 +472,12 @@ def selftest():
         (src / 'assets' / 'ui' / 'menu.rml').write_text('<rml>a</rml>\n')
         (src / 'data').mkdir()
         (src / 'data' / 'table.json').write_text('{"a": 1}\n')
+        (src / 'tools' / 'package').mkdir(parents=True)
+        (src / 'tools' / 'package' / 'check.py').write_text('print("a")\n')
+        (src / 'tools' / 'notes.txt').write_text('a\n')
+        (src / 'tools' / 'test_ledger.py').write_text('# a\n')
+        (src / 'extern' / 're-setup-kit' / 'tools').mkdir(parents=True)
+        (src / 'extern' / 're-setup-kit' / 'tools' / 'manifest.ps1').write_text('# a\n')
         quiet = dict(capture_output=True, text=True)
         if subprocess.run(['cmake', '-S', str(src), '-B', str(build), '-G', 'Ninja'], **quiet).returncode:
             die('selftest: cmake failed')
@@ -547,6 +581,18 @@ def selftest():
         r = subprocess.run(me + ['status', str(bin_)], env=env, **quiet)
         check('status names what passed on this code', 'alpha: passed on this code' in r.stdout and
               'beta: passed on this code' in r.stdout, r.stdout + r.stderr)
+        n = len(lines())
+        (src / 'tools' / 'package' / 'check.py').write_text('print("b")\n')
+        code, out = run('--data', 'data', '--tests', 'beta')
+        check('a one-character change in a tools/ script reruns a passed test', code == 0 and len(lines()) == n + 1, out)
+        (src / 'extern' / 're-setup-kit' / 'tools' / 'manifest.ps1').write_text('# b\n')
+        code, out = run('--data', 'data', '--tests', 'beta')
+        check('so does one in the kit\'s tools/ script', code == 0 and len(lines()) == n + 2, out)
+        (src / 'tools' / 'notes.txt').write_text('b\n')
+        (src / 'tools' / 'test_ledger.py').write_text('# b\n')
+        code, out = run('--data', 'data', '--tests', 'beta')
+        check('a tools/ file that is no script, and the ledger itself, run nothing', code == 0 and
+              len(lines()) == n + 2, out)
         r = subprocess.run(me + ['run', str(bin_), '--tests', 'gamma'], env=env, **quiet)
         check('an unknown test is refused', r.returncode == 2 and 'not a test' in r.stderr, r.stderr)
         print(f'selftest: {sum(checks)} of {len(checks)} passed')
