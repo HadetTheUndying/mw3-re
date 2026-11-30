@@ -5505,7 +5505,7 @@ TEST(launcher_pins_repointed_on_windows) {
   _putenv_s("MW3_LAUNCHER_APP_ID", "");
   const std::string usual = sdlfe::pins::start_dir();
   std::printf("  usual pins folder: %s\n", usual.c_str());
-  EXPECT(has(usual, "\\User Pinned\\TaskBar"));
+  EXPECT(usual.find("\\User Pinned\\TaskBar") != std::string::npos);  // has() is posix-only here
   _putenv_s("MW3_LAUNCHER_APP_ID", "B7E5F001-1A2B-4C3D-8E4F-5A6B7C8D9E01");
   EXPECT(sdlfe::pins::start_dir().empty());
   _putenv_s("MW3_PINS_DIR", (dir / "pins").u8string().c_str());
