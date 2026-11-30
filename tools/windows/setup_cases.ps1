@@ -2,9 +2,12 @@
 # checked by check_install.ps1 -Breaks. Every Setup here is built with stand-in AppIds, so no real registration is
 # read or changed: the "old shared" registration is a stand-in GUID too, installed first by the case that needs it.
 # Every Setup here is a twin (installer.iss /DTwin=Twin; the old ones' texts renamed the same way): its shortcuts
-# ("BattleTech Twin") and its family record (battletech-root-Twin.txt) are names no player's install has. The real
-# names (BattleTech, MechWarrior 3, the read-mes, battletech-root.txt) are a tripwire: noted first, compared after
-# every case (a case that touched one fails) and put back at the end, byte for byte; the install folders made by the
+# ("BattleTech Twin") and its family record (battletech-root-Twin.txt) are names no player's install has, and it writes
+# no real place of the player's, even for a moment (twin_safe.ps1, Twin-Iss -ByMode): each .iss copy's Start menus,
+# desktops, %APPDATA% (the record, the taskbar pins it repoints) and its ProgramData swap folder are under <Work>\twin,
+# where the cases' own pins and records go too. Every real place a twin could write (twin_safe's Watch-Lines: the Start
+# menus, desktops, pins, the BattleTech folders, the Uninstall keys but the stand-ins) is compared before and after
+# each case and over the whole run, before anything is cleared: a change fails the run. The install folders made by the
 # cases are removed; the real MechWarrior 3 Rebuild folder and its registration are compared before and after.
 # The twins' default folders are under -Work (installer.iss /DFamilyRootStandIn: <Work>\family\userpf\BattleTech and
 # ...\commonpf\BattleTech, the same choice as the real ones), so a player's own launcher in the real Programs\BattleTech
@@ -44,9 +47,13 @@ $RealLauncher = '5C4ADD42-A118-4624-8CE2-61B0AEDE2BB3'
 $Twin = 'Twin'                                 # installer.iss /DTwin: the twins' shortcut, record and update-folder names
 $Uninstall = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 $Check = Join-Path $Here 'check_install.ps1'
+. (Join-Path $Here 'twin_safe.ps1')
 
 if (Test-Path $Work) { if (@(Get-ChildItem -Force $Work).Count) { throw "$Work is not empty" } }
 New-Item -ItemType Directory -Force $Work | Out-Null
+$TwinDir = Join-Path $Work 'twin'                # Twin-Iss -ByMode: the twins' Start menus, desktops, %APPDATA%, swap folder
+$StandIns = @($TL, $TS, $Mw3AppId)
+$WatchAll = Watch-Lines $StandIns               # the whole run's: before anything
 $PF = Join-Path $Work 'pf'                       # stand-in parent of the old installs
 $OldDefault = Join-Path $PF 'MechWarrior 3 Rebuild'  # the old default folder's name, never the real one
 $Chosen = Join-Path $PF 'Chosen Folder'
@@ -63,6 +70,9 @@ function Guard-Folders([string[]]$dirs) {
   foreach ($d in $dirs) { if (Test-Path $d) { throw "$d exists already: these cases install there; move it first" } }
 }
 if (-not $OnlyOwnFolders) { Guard-Folders @($NewAll, $NewMe) }
+# Case 12's MechWarrior 3 Setup comes built: not a twin_safe twin (its Start menu, desktop and record would be the
+# real ones), so it is not run until it is built here through Twin-Iss.
+if ($Cases -contains 12 -and $Mw3Setup) { throw 'case 12: -Mw3Setup is built outside this script, so it is not a twin_safe twin: not run' }
 # The break: the define ignored (the twins' folders the real ones), the same guard stops on a real launcher there.
 $realThere = @($RealAll, $RealMe | Where-Object { Test-Path $_ })
 $GuardBreak = if ($realThere.Count) { try { Guard-Folders @($RealAll, $RealMe); 'NOT caught' } catch { 'caught' } } else { 'not shown (no real launcher folder here)' }
@@ -92,16 +102,17 @@ function Real-State() {
 $RealBefore = Real-State
 
 # --- Shortcuts saved, and put back ---------------------------------------------------------------------
+# The twin's (Twin-Iss -ByMode), never the real ones: what the cases make there is cleared between them.
 $LinkDirs = @{
-  'Programs' = [Environment]::GetFolderPath('Programs'); 'CommonPrograms' = [Environment]::GetFolderPath('CommonPrograms')
-  'Desktop' = [Environment]::GetFolderPath('DesktopDirectory'); 'CommonDesktop' = [Environment]::GetFolderPath('CommonDesktopDirectory')
-  'Pins' = (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
+  'Programs' = (Join-Path $TwinDir 'user\programs'); 'CommonPrograms' = (Join-Path $TwinDir 'common\programs')
+  'Desktop' = (Join-Path $TwinDir 'user\desktop'); 'CommonDesktop' = (Join-Path $TwinDir 'common\desktop')
+  'Pins' = (Join-Path $TwinDir 'appdata\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
 }
 $RealLinkNames = @('BattleTech.lnk', 'MechWarrior 3.lnk', 'MechWarrior 3 Rebuild - Read me.lnk', 'BattleTech - Read me.lnk')
 $TwinLinkNames = @("BattleTech $Twin.lnk", "MechWarrior 3 $Twin.lnk", "MechWarrior 3 Rebuild $Twin - Read me.lnk", "BattleTech $Twin - Read me.lnk")
 $LinkNames = $RealLinkNames + $TwinLinkNames + @('BattleTech setup-cases pin.lnk')
 # The twins' family record (the new Setup writes it): saved, and put back after each case. The real one: a tripwire.
-$RootRecord = Join-Path $env:APPDATA "BattleTech\battletech-root-$Twin.txt"
+$RootRecord = Join-Path $TwinDir "appdata\BattleTech\battletech-root-$Twin.txt"
 $RealRootRecord = Join-Path $env:APPDATA 'BattleTech\battletech-root.txt'
 $RealRootHash = if (Test-Path -LiteralPath $RealRootRecord) { (Get-FileHash -LiteralPath $RealRootRecord).Hash } else { 'none' }
 $RootSaved = Join-Path $Work 'saved-root.txt'
@@ -113,9 +124,10 @@ function Restore-Root() {
 }
 $Saved = Join-Path $Work 'saved-links'
 $SavedList = @()
-# A twin's shortcut there already (a run stopped before its cleanup): removed, never saved and put back.
-foreach ($k in $LinkDirs.Keys) {
-  foreach ($n in $TwinLinkNames) { $f = Join-Path $LinkDirs[$k] $n; if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force; Log "removed a twin's shortcut left by an earlier run: $f" } }
+# A twin's shortcut in a real folder (from a run before twin_safe): named, never removed here.
+foreach ($d in [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms'),
+               [Environment]::GetFolderPath('DesktopDirectory'), [Environment]::GetFolderPath('CommonDesktopDirectory')) {
+  foreach ($n in $TwinLinkNames) { $f = Join-Path $d $n; if (Test-Path -LiteralPath $f) { Log "a twin's shortcut from an earlier run in a real folder (left as it is): $f" } }
 }
 foreach ($k in $LinkDirs.Keys) {
   foreach ($n in $LinkNames) {
@@ -128,7 +140,8 @@ foreach ($k in $LinkDirs.Keys) {
   }
 }
 Log ("saved {0} shortcuts: {1}" -f $SavedList.Count, (($SavedList | ForEach-Object { "$($_.Dir)\$($_.Name)" }) -join ', '))
-# The tripwire, after every case: a real-named shortcut or the real record made, changed or removed fails the run.
+# After every case: a real-named shortcut made in the twin's folders (an old .iss's name Twin-Names missed) or the
+# real record changed fails the run (the real folders themselves: the watch).
 $Tripped = @()
 function Check-Real() {
   foreach ($k in $LinkDirs.Keys) {
@@ -162,7 +175,7 @@ function Restore-Links() {
 $Iss = Join-Path $Work 'iss'
 New-Item -ItemType Directory -Force $Iss | Out-Null
 Copy-Item (Join-Path $Here 'mw3.ico') $Iss
-Copy-Item (Join-Path $Here 'installer.iss') (Join-Path $Iss 'new.iss')
+[IO.File]::WriteAllText((Join-Path $Iss 'new.iss'), (Twin-Iss ([IO.File]::ReadAllText((Join-Path $Here 'installer.iss'))) $TwinDir -ByMode))
 # The launcher's Setup before 2.3.0 and MechWarrior 3 alone 1.8.2's, their AppId the stand-in and their shortcuts the
 # twins' names (their texts take no /DTwin).
 function Twin-Names([string]$text) {
@@ -175,10 +188,10 @@ function From-Git([string]$ref, [string]$to) {
   $text = & git -C $Repo show "${ref}:tools/windows/installer.iss"
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE) { throw "git show ${ref} failed" }
-  (Twin-Names ($text -join "`r`n")) | Set-Content -LiteralPath $to -Encoding UTF8
+  (Twin-Iss (Twin-Names ($text -join "`r`n")) $TwinDir -ByMode) | Set-Content -LiteralPath $to -Encoding UTF8
 }
 From-Git 'cf38b1c2a' (Join-Path $Iss 'old-launcher.iss')
-if ($AloneIss) { (Twin-Names (Get-Content -Raw -LiteralPath $AloneIss)) | Set-Content -LiteralPath (Join-Path $Iss 'alone.iss') -Encoding UTF8 }
+if ($AloneIss) { (Twin-Iss (Twin-Names (Get-Content -Raw -LiteralPath $AloneIss)) $TwinDir -ByMode) | Set-Content -LiteralPath (Join-Path $Iss 'alone.iss') -Encoding UTF8 }
 else { From-Git 'v1.8.2' (Join-Path $Iss 'alone.iss') }
 
 # Package folders: the new one as built; the old launcher's (the same files: a real program for --version);
@@ -265,6 +278,18 @@ function Uninstall-All() {
   Restore-Links
   Restore-Root
 }
+function Pin-Count([string]$exe) {
+  if (-not (Test-Path -LiteralPath $LinkDirs['Pins'])) { return 0 }
+  $sh = New-Object -ComObject WScript.Shell
+  return @(Get-ChildItem -LiteralPath $LinkDirs['Pins'] -Filter *.lnk | Where-Object { $sh.CreateShortcut($_.FullName).TargetPath -ieq $exe }).Count
+}
+# A pin case's own rows: the pin there (to the earlier launcher) before the new Setup, pointed at `to` after it.
+function Expect-Pin([string]$name, [int]$before, [string]$from, [string]$to) {
+  Expect-All "$name (the pin, in the twin's folder)" ([ordered]@{
+    'break: the pin pointed at the earlier launcher before' = ($before -eq 1)
+    'none to the earlier launcher now' = ((Pin-Count $from) -eq 0)
+    'pointed at the new program' = ((Pin-Count $to) -eq 1) }) ''
+}
 function Pin-To([string]$exe) {
   New-Item -ItemType Directory -Force $LinkDirs['Pins'] | Out-Null
   $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $LinkDirs['Pins'] 'BattleTech setup-cases pin.lnk'))
@@ -274,13 +299,21 @@ $results = @()
 Log "break (the define ignored: the guard on the real launcher folders $RealAll, $RealMe): $GuardBreak"
 $results += [pscustomobject]@{ Case = 'break: the define ignored, the guard stops on the real folder'; Ok = ($GuardBreak -ne 'NOT caught') }
 function Expect([string]$name, [string[]]$checkArgs) {
-  $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-LauncherAppId', $TL, '-SharedAppId', $TS, '-Breaks',
+  $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-LauncherAppId', $TL, '-SharedAppId', $TS,
          '-Shortcut', "BattleTech $Twin", '-OldShortcut', "MechWarrior 3 $Twin", '-RootRecord', $RootRecord) + $checkArgs
-  $ErrorActionPreference = 'Continue'; $out = & powershell @a 2>&1; $ErrorActionPreference = 'Stop'
+  $ErrorActionPreference = 'Continue'; $out = & powershell @($a + @('-Breaks', '-TwinDir', $TwinDir)) 2>&1; $ErrorActionPreference = 'Stop'
   $code = $LASTEXITCODE
   $out | ForEach-Object { Log "    $_" }
   $script:results += [pscustomobject]@{ Case = $name; Ok = ($code -eq 0) }
   Log ("  {0}: {1}" -f $name, $(if ($code -eq 0) { 'PASS' } else { 'FAIL' }))
+  # The break: the same checks in the real folders find none of the shortcuts (they were made in the twin's only).
+  if ($checkArgs -contains '-Desktop') {
+    $ErrorActionPreference = 'Continue'; $real = & powershell @a 2>&1; $ErrorActionPreference = 'Stop'
+    $missing = @($real | Where-Object { "$_" -match '^FAIL  (Start-menu|desktop) shortcut to it' }).Count
+    $ok = ($LASTEXITCODE -ne 0) -and ($missing -eq 2)
+    $script:results += [pscustomobject]@{ Case = "$name break: none of it in the real folders"; Ok = $ok }
+    Log ("  {0} break: none of it in the real folders ({1} of 2 shortcut checks fail there): {2}" -f $name, $missing, $(if ($ok) { 'PASS' } else { 'FAIL' }))
+  }
 }
 
 # --- The window cases' pieces (18 to 20) -------------------------------------------------------------------
@@ -358,21 +391,38 @@ function Expect-All([string]$name, [System.Collections.Specialized.OrderedDictio
   Log ("  {0}: {1}" -f $name, $(if ($ok) { 'PASS' } else { 'FAIL' }))
 }
 
+# A case's watch row: no real place changed from its start to its end, judged before anything is cleared.
+function Watch-Case([string]$name, [string[]]$before) {
+  $d = @(Watch-Diff $before (Watch-Lines $StandIns))
+  $d | ForEach-Object { Log "    REAL PLACE CHANGED: $_" }
+  $script:results += [pscustomobject]@{ Case = "$name no real place changed"; Ok = ($d.Count -eq 0) }
+  Log ("  {0} no real place changed: {1}" -f $name, $(if ($d.Count) { "FAIL ($($d.Count) lines)" } else { 'PASS' }))
+}
 try {
   foreach ($c in $Cases) {
     Uninstall-All
+    $caseWatch = Watch-Lines $StandIns
     switch ($c) {
       1 { Log 'case 1: all users, nothing before'
+          $commonAsReal = Join-Path $TwinDir 'common\programs'  # the break below: the twin's all-users Start menu watched as if real
+          $wb = Watch-Lines $StandIns @($commonAsReal)
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
+          $caught = @(Watch-Diff $wb (Watch-Lines $StandIns @($commonAsReal)) | Where-Object { $_ -like "now F $commonAsReal\BattleTech $Twin.lnk *" })
+          Expect-All '1 break: the watch catches an all-users Start-menu write' ([ordered]@{
+            'the shortcut made in the watched folder is a changed line' = ($caught.Count -eq 1) }) ''
           Expect '1 all users' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-Recorded', '-SetupLog', $r.Log, '-LogText', 'started by this account (')
           # The over-the-shoulder check's own: elevated by the account that started it, its shared folder gone at once
           # (another account starting it needs a second account: not run here).
           $slog = [IO.File]::ReadAllText($r.Log)
-          $swap = @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'BattleTech-setup-*' -Directory -ErrorAction SilentlyContinue)
+          # The twin's swap folder is under <Work>\twin\commonappdata (Twin-Iss -ByMode); the real ProgramData looked at too.
+          $swapAt = Join-Path $TwinDir 'commonappdata'
+          $swap = @($swapAt, $env:ProgramData | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'BattleTech-setup-*' -Directory -ErrorAction SilentlyContinue })
           Expect-All '1 over the shoulder: none' ([ordered]@{
             'the starting account is this one' = $slog.Contains('started by this account (')
             'not taken for another account' = -not $slog.Contains('started by another account')
-            'no shared folder left in ProgramData' = ($swap.Count -eq 0)
+            'no shared folder left (the twin''s or ProgramData)' = ($swap.Count -eq 0)
+            # The Setup reads the starter's account through the swap folder: its line above says that worked there.
+            'break: the twin''s swap folder is under <Work>\twin' = ([IO.File]::ReadAllText((Join-Path $Iss 'new.iss'))).Contains("$swapAt\BattleTech-setup-")
           }) $slog }
       2 { Log 'case 2: just me, nothing before'
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
@@ -395,13 +445,17 @@ try {
       5 { Log 'case 5: the launcher before 2.3.0, all users, its default folder: moved'
           Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $pin = Pin-Count (Join-Path $OldDefault 'mw3launcher.exe')
           $r = Run-Setup $SetupNew 'ALLUSERS' ''
-          Expect '5 old launcher moved (all users)' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault) }
+          Expect '5 old launcher moved (all users)' @('-Hive', 'HKLM', '-Dir', $NewAll, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault)
+          Expect-Pin '5' $pin (Join-Path $OldDefault 'mw3launcher.exe') (Join-Path $NewAll 'mw3launcher.exe') }
       6 { Log 'case 6: the launcher before 2.3.0, just me, its default folder: moved'
           Run-Setup $SetupOld 'CURRENTUSER' $OldDefault | Out-Null
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $pin = Pin-Count (Join-Path $OldDefault 'mw3launcher.exe')
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
-          Expect '6 old launcher moved (just me)' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault) }
+          Expect '6 old launcher moved (just me)' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault)
+          Expect-Pin '6' $pin (Join-Path $OldDefault 'mw3launcher.exe') (Join-Path $NewMe 'mw3launcher.exe') }
       7 { Log 'case 7: the launcher before 2.3.0 in a folder the player chose: updated in place'
           Run-Setup $SetupOld 'CURRENTUSER' $Chosen | Out-Null
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
@@ -413,8 +467,10 @@ try {
       9 { Log 'case 9: MechWarrior 3 alone 1.8.2, just me: handed back to it'
           Run-Setup $SetupAlone 'CURRENTUSER' $OldDefault | Out-Null
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $pin = Pin-Count (Join-Path $OldDefault 'mw3launcher.exe')
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
-          Expect '9 alone handed back' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-AloneKept', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'alone''s own launcher removed') }
+          Expect '9 alone handed back' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-AloneKept', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'alone''s own launcher removed')
+          Expect-Pin '9' $pin (Join-Path $OldDefault 'mw3launcher.exe') (Join-Path $OldDefault 'mw3.exe') }
       10 { Log 'case 10: MechWarrior 3 alone 1.8.2, all users, then the launcher just me: no rights, left and logged'
           Run-Setup $SetupAlone 'ALLUSERS' $OldDefault | Out-Null
           $r = Run-Setup $SetupNew 'CURRENTUSER' ''
@@ -439,8 +495,10 @@ try {
       16 { Log 'case 16: 2.2.0''s path: the launcher before 2.3.0 for all users, then the new Setup with no mode asked (only for me): the old one removed through the UAC prompt'
           Run-Setup $SetupOld 'ALLUSERS' $OldDefault | Out-Null
           Pin-To (Join-Path $OldDefault 'mw3launcher.exe')
+          $pin = Pin-Count (Join-Path $OldDefault 'mw3launcher.exe')
           $r = Run-Setup $SetupNew '' ''
-          Expect '16 2.2.0 all users to the family folder' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'asking Windows for rights') }
+          Expect '16 2.2.0 all users to the family folder' @('-Hive', 'HKCU', '-Dir', $NewMe, '-Version', $Version, '-Desktop', '-OldGone', '-OldDirGone', $OldDefault, '-SetupLog', $r.Log, '-LogText', 'asking Windows for rights')
+          Expect-Pin '16' $pin (Join-Path $OldDefault 'mw3launcher.exe') (Join-Path $NewMe 'mw3launcher.exe') }
       17 { Log 'case 17: the family folder recorded (a non-ASCII path, UTF-8): the Setup goes there by default, and records it again'
           $fam = Join-Path $PF ("F{0}mily {1}n{2}code BattleTech" -f [char]0xE4, [char]0xDC, [char]0xEF)  # PowerShell 5.1 reads this file as ANSI
           New-Item -ItemType Directory -Force (Split-Path -Parent $RootRecord) | Out-Null
@@ -693,6 +751,7 @@ try {
       default { Log "case ${c}: no such case (a list given through -File arrives as one number: call the script with &)"
                 $script:results += [pscustomobject]@{ Case = "$c no such case"; Ok = $false } }
     }
+    Watch-Case "case $c" $caseWatch
   }
 } finally {
   Uninstall-All
@@ -705,8 +764,11 @@ try {
   }
   if ($RootHad -and (Get-FileHash -LiteralPath $RootRecord).Hash -ne $RootHash) { $bad += (Split-Path -Leaf $RootRecord) }
   if (-not $RootHad -and (Test-Path -LiteralPath $RootRecord)) { $bad += "$(Split-Path -Leaf $RootRecord) (left behind)" }
-  if ($Tripped.Count) { $bad += $Tripped; Log "TRIPWIRE: real names touched by a case: $(($Tripped | Select-Object -Unique) -join ', ')" }
-  else { Log 'tripwire: no real-named shortcut or record touched by any case' }
+  if ($Tripped.Count) { $bad += $Tripped; Log "TRIPWIRE: a real name made in the twin's folders, or the real record changed: $(($Tripped | Select-Object -Unique) -join ', ')" }
+  else { Log 'tripwire: no real-named shortcut made, the real record unchanged' }
+  $whole = @(Watch-Diff $WatchAll (Watch-Lines $StandIns))
+  if ($whole.Count) { $bad += "real places ($($whole.Count) lines)"; Log 'REAL PLACES CHANGED OVER THE RUN:'; $whole | ForEach-Object { Log "  $_" } }
+  else { Log "real places unchanged over the run ($($WatchAll.Count) lines)" }
   if ($bad.Count) { Log "SHORTCUTS NOT PUT BACK: $($bad -join ', ') (copies in $Saved)" } else { Log "shortcuts put back: $($SavedList.Count), byte for byte" }
   $RealAfter = Real-State
   if (Compare-Object @($RealBefore) @($RealAfter)) { Log 'THE REAL INSTALL CHANGED:'; Compare-Object @($RealBefore) @($RealAfter) | ForEach-Object { Log "  $($_.SideIndicator) $($_.InputObject)" } }

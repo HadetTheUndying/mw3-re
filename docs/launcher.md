@@ -2055,8 +2055,15 @@ install mode as the real ones, and it refuses to install into or under the real 
 `Program Files\BattleTech` whatever its folder says (a Setup error, nothing copied). `setup_cases.ps1` puts the
 stand-in root under its `-Work` and compares a player's launcher in the real folders before and after; its break
 runs its folder guard on the real folders (the define ignored) and passes when that guard stops on a launcher
-there. `setup_cases.ps1` notes the
-real names first and fails a case that made, changed or removed one (a tripwire), and gives every launcher it
+there. Since 2026-11-30 a twin also writes no real place, even for a moment: `setup_cases.ps1` builds each Setup
+from a copy of its .iss passed through `twin_safe.ps1`'s `Twin-Iss -ByMode`, which moves this user's and all users'
+Start menus and desktops, `%APPDATA%` (the family record, the taskbar pins it repoints) and the swap folder under
+`<Work>\twin` (`{autoprograms}` and `{autodesktop}` follow the install mode at run time); the cases' own pins and
+records go there, and `check_install.ps1 -TwinDir` looks there. Every real place a twin could write (the Start
+menus, desktops, pins, the BattleTech folders, the Uninstall keys but the stand-ins) is compared before and after
+each case and over the run, before anything is cleared, and any change fails it; the breaks: each shortcut case's
+checks run again on the real folders and must find nothing, each pin case's pin is there before the new Setup, and
+case 1 watches the twin's all-users Start menu as if real and must see its shortcut. Case 12 (the chain) refuses a MechWarrior 3 Setup built outside it, which is no twin of this kind, until it builds one through `Twin-Iss`. It gives every launcher it
 starts its own `APPDATA`. Case 21: the update through UPDATE in each mode into folders of its own (the
 relaunched copy's log read, the Setup's log saying `/SILENT /RELAUNCH`, 9.0.1 registered); its break, a copy
 not registered (another AppId), gets the pages; its variant runs the twin Setup with no arguments from

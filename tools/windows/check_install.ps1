@@ -35,7 +35,8 @@ param(
   [string]$Shortcut = 'BattleTech',         # a twin's: 'BattleTech <word>' (installer.iss /DTwin)
   [string]$OldShortcut = 'MechWarrior 3',   # likewise 'MechWarrior 3 <word>'
   [string]$RootRecord = (Join-Path $env:APPDATA 'BattleTech\battletech-root.txt'),  # a twin's: battletech-root-<word>.txt
-  [switch]$Breaks
+  [switch]$Breaks,
+  [string]$TwinDir   # a twin_safe twin's (Twin-Iss -ByMode): its Start menus, desktops and taskbar pins are under it
 )
 $ErrorActionPreference = 'Stop'
 $Uninstall = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
@@ -64,15 +65,17 @@ function Lnk-Target([string]$lnk) {
   return $Shell.CreateShortcut($lnk).TargetPath
 }
 function Programs([string]$hive) {
+  if ($TwinDir) { return Join-Path $TwinDir $(if ($hive -eq 'HKCU') { 'user\programs' } else { 'common\programs' }) }
   if ($hive -eq 'HKCU') { return [Environment]::GetFolderPath('Programs') }
   return [Environment]::GetFolderPath('CommonPrograms')
 }
 function Desktop-Dir([string]$hive) {
+  if ($TwinDir) { return Join-Path $TwinDir $(if ($hive -eq 'HKCU') { 'user\desktop' } else { 'common\desktop' }) }
   if ($hive -eq 'HKCU') { return [Environment]::GetFolderPath('DesktopDirectory') }
   return [Environment]::GetFolderPath('CommonDesktopDirectory')
 }
 function Pins-To([string]$exe) {
-  $d = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+  $d = Join-Path $(if ($TwinDir) { Join-Path $TwinDir 'appdata' } else { $env:APPDATA }) 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
   if (-not (Test-Path $d)) { return 0 }
   return @(Get-ChildItem -LiteralPath $d -Filter *.lnk | Where-Object { Same (Lnk-Target $_.FullName) $exe }).Count
 }
