@@ -5710,6 +5710,13 @@ TEST(launcher_portable_shares_mw3s_portable_folder) {
   EXPECT(sdlfe::own::data_folder_at_start(&wd, false));
   std::printf("write dir %s\n", wd.c_str());
   EXPECT(fs::path(wd) == mw3 / rekit::kPortableData);
+  // Nothing written past here outside the test's folder: with the portable branch broken the write dir is the real
+  // user folder (SDL's pref path ignores HOME), which a break once wrote mw3.cfg into (2026-11-30).
+  if (wd.rfind(top.string(), 0) != 0) {
+    rekit::use_portable(rekit::Portable{});
+    for (const auto& [n, v] : was) v == "\x01" ? unsetenv(n.c_str()) : setenv(n.c_str(), v.c_str(), 1);
+    return;
+  }
   EXPECT(fs::path(sdlfe::own::usual_folder("Pirate's Moon")) == L / "Pirate's Moon" / rekit::kPortableData);
   EXPECT(fs::path(sdlfe::games::family_place(u::Game::kMw3, false, nullptr)) == mw3);
   EXPECT(fs::path(sdlfe::catalog::cache_dir(wd)) == L / rekit::kPortableData / "catalog");
