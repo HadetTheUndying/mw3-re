@@ -547,6 +547,15 @@ built-in read as 2.2.0 reads them: every `assets` with `{tag}`, nothing
 dropped). Breaks: the `assets` name asked first (3 checks), a `/` allowed in
 a name (1).
 
+**Mac disk images: two layouts (hotfix 2.3.2, 2026-11-29).** A game's new-name Mac image (MW3 1.8.3, PM 1.4.4, MW1
+Remake 1.2.2, MW1 Rebuild 1.2.0 on) holds the app in a game's folder ("MechWarrior 3/MechWarrior 3.app") beside
+"Applications ->" and "Read me.txt"; the old-name image holds it at the root. 2.3.0 and 2.3.1 took only an app at the
+root and stopped on the new ones ("the disk image holds no app"), so catalog revision 16 points `files.mac` of those
+four games at the old names. From 2.3.2 the launcher takes the root's apps, else the one folder at the root holding an
+app, all that folder's contents (`dmg_takes`, sdl_games.cpp); a link never, two such folders refused. Test:
+`sdl_program_launcher_installs_either_disk_image_layout`. Every Mac release keeps its old-name image while revision 16
+or later points at it.
+
 ### Fetched (2026-11-26, launcher-split.md b7)
 
 A newer catalog comes from the addresses sources.json lists (Where the
