@@ -135,7 +135,7 @@ int run_in(const std::vector<std::string>& args, const std::string& cwd, int sec
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_Process* p = create_process(props);
   SDL_DestroyProperties(props);
   if (!p) return -1;
   int code = -1;
@@ -1083,7 +1083,7 @@ bool follow(const std::string& bin, const std::vector<std::string>& args, int se
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     const ChildEnv own(props, bin);
-    p = SDL_CreateProcessWithProperties(props);
+    p = create_process(props);
     SDL_DestroyProperties(props);
   }
   if (!p) return false;
@@ -1681,7 +1681,10 @@ bool to_trash(const std::string& path, std::string* error) {
   }
   const char* args[] = {"gio", "trash", path.c_str(), nullptr};
   int code = -1;
-  if (SDL_Process* p = SDL_CreateProcess(args, false)) SDL_WaitProcess(p, true, &code), SDL_DestroyProcess(p);
+  const SDL_PropertiesID props = SDL_CreateProperties();  // SDL_CreateProcess(args, false)
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  if (SDL_Process* p = create_process(props)) SDL_WaitProcess(p, true, &code), SDL_DestroyProcess(p);
+  SDL_DestroyProperties(props);
   return code == 0 || (*error = "it could not be moved to the trash", false);
 }
 #endif

@@ -2498,7 +2498,7 @@ void Launcher::run_mw1_remake() {
     const SDL_PropertiesID props = SDL_CreateProperties();  // SDL_CreateProcess(raw, false), with its environment
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, raw.data());
     const sdlfe::ChildEnv own(props, args.front(), say_update(static_cast<int>(upgrades::update::Game::kMw1)));
-    p = SDL_CreateProcessWithProperties(props);
+    p = sdlfe::create_process(props);
     SDL_DestroyProperties(props);
   }
   if (!p) {
@@ -2777,7 +2777,7 @@ void Launcher::run_kit(int i, bool set_up) {
   SDL_Process* p = nullptr;
   {
     const sdlfe::ChildEnv own(props, bin, say_update(i));
-    p = SDL_CreateProcessWithProperties(props);
+    p = sdlfe::create_process(props);
   }
   SDL_DestroyProperties(props);
   if (captured) SDL_CloseIO(io);  // the game holds its own copy
@@ -3074,7 +3074,7 @@ void Launcher::start_game(bool pm) {
   else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES");
   {
     const sdlfe::ChildEnv own(props, args.front(), say_update(static_cast<int>(pm ? upgrades::update::Game::kPm : upgrades::update::Game::kMw3)));
-    run.p = SDL_CreateProcessWithProperties(props);
+    run.p = sdlfe::create_process(props);
   }
   SDL_DestroyProperties(props);
   if (!run.p) {

@@ -1445,6 +1445,23 @@ up.
   `sdl_program_launcher_never_plays_an_unread_status`, `sdl_update_reads_a_programs_whole_output`
   (334, 700 and 5000 bytes through `run_program`; its proof is on Windows).
 
+### Starting programs (2026-11-30)
+
+Every program the launcher starts (a game, its `--status`, `--setup` and `--update`, curl, hdiutil, gio) goes through
+`create_process` (sdl_update.cpp): one start at a time, and tried again up to four times, 10, 20 then 30 ms apart,
+when the spawn itself failed ("a program did not start (...): tried again" in the log). The cause, found in a
+player's Mac log ("chi: status no answer (it did not start (posix_spawn() failed: Bad file descriptor))"): SDL's
+POSIX spawn lists every descriptor open without close-on-exec (on macOS by trying each number up to the open-file
+limit) and asks the child to close each one. If another thread closes one of them first, macOS fails the whole spawn
+with EBADF. That thread can be another start (its pipe is made before close-on-exec is set, and its write end is
+closed once its child runs) or any file read meanwhile. At the start every game's status is asked at once, one
+thread each, so a game could be left unasked for the whole session. The lock removes the first kind and the retry
+covers the second. Test: `launcher_status_checks_at_once_all_start` (eight checks at once, 25 rounds, a thread
+opening and closing a file meanwhile: 14 of 200 failed before; with the lock alone, 7). SDL's message names `errno`,
+not the error `posix_spawnp` returns, and its scan leaves `errno` at EBADF (each closed number it tries), so the words
+alone prove nothing. The reproduction does: the failures come only with starts at once, and stop with the lock and
+the retry.
+
 ## The two programs (2026-11-01, the launcher split; games-layout.md)
 
 `mw3launcher --version` prints the build's version on one line and ends with 0, as `mw3 --version` does, before

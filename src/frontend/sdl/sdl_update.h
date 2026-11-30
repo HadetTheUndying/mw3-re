@@ -39,6 +39,11 @@ void stop_asking(bool stop = true);
 // background flag (CREATE_NO_WINDOW), which reports every exit as 0, so wait_quiet reads the real code from our own
 // handle on the process (SDL's open handle keeps its id from being reused). Elsewhere, SDL's own calls.
 SDL_Process* start_quiet(SDL_PropertiesID props);
+// Every program the launcher starts is started here (FIX (bug), 2026-11-30; docs/launcher.md, Starting programs): one
+// at a time, and tried again (up to 4 times) when the spawn itself failed. SDL's POSIX spawn asks the child to close
+// each descriptor open without close-on-exec; one another thread closes in between (another start's own pipe end, a
+// file read meanwhile) fails it on macOS with EBADF, which once left a game's status unasked for a whole session.
+SDL_Process* create_process(SDL_PropertiesID props);
 bool wait_quiet(SDL_Process* p, bool block, int* code);
 
 // A repo's releases lists in every home, in the order they are asked (2026-11-22; the homes from the catalog in use

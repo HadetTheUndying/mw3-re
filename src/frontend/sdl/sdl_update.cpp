@@ -31,6 +31,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <cstring>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -82,11 +84,32 @@ void SDLCALL close_exit_handle(void*, void* h) { CloseHandle(static_cast<HANDLE>
 #endif
 }  // namespace
 
+namespace {
+std::mutex g_starting;  // create_process: one start at a time
+}  // namespace
+
+SDL_Process* create_process(SDL_PropertiesID props) {
+  for (int tries = 1;; ++tries) {
+    SDL_Process* p = nullptr;
+    {
+      std::lock_guard<std::mutex> one(g_starting);
+      p = SDL_CreateProcessWithProperties(props);
+    }
+#if defined(_WIN32)
+    return p;
+#else
+    if (p || tries == 4 || std::strncmp(SDL_GetError(), "posix_spawn() failed", 20) != 0) return p;
+    std::printf("mw3: launcher: a program did not start (%s): tried again\n", SDL_GetError());
+    SDL_Delay(static_cast<Uint32>(10 * tries));
+#endif
+  }
+}
+
 SDL_Process* start_quiet(SDL_PropertiesID props) {
 #if defined(_WIN32)
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);  // CREATE_NO_WINDOW
 #endif
-  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_Process* p = create_process(props);
 #if defined(_WIN32)
   if (p) {
     const SDL_PropertiesID pp = SDL_GetProcessProperties(p);
@@ -611,7 +634,7 @@ bool start_detached(const std::string& program, const std::vector<std::string>& 
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
-  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_Process* p = create_process(props);
   SDL_DestroyProperties(props);
   if (!p) return false;
   SDL_DestroyProcess(p);

@@ -6030,3 +6030,48 @@ TEST(launcher_pins_repointed_on_windows) {
   fs::remove_all(dir, ec);
 }
 #endif
+
+#if !defined(_WIN32)
+// The status checks at the start run at once, one thread a game (2026-11-30, a player's Mac log: "chi: status no
+// answer (it did not start (posix_spawn() failed: Bad file descriptor))"). SDL's POSIX spawn lists the descriptors
+// open without close-on-exec and asks the child to close each; one another thread closes first (a check's own pipe
+// end once its child has started, any file read meanwhile) fails the spawn on macOS. Eight checks at once, 25 rounds,
+// with a thread opening and closing a file meanwhile: every check starts and answers.
+TEST(launcher_status_checks_at_once_all_start) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string dir = std::string(MW3_TEST_TMP) + "/status_at_once";
+  fs::create_directories(dir, ec);
+  const std::string bin = dir + "/game";
+  std::ofstream(bin) << "#!/bin/sh\necho '{\"kit\": 1, \"game\": \"btx\", \"version\": \"1.0.0\", \"files\": {\"state\": \"ready\", "
+                        "\"where\": \"/x\"}, \"first_run\": {\"pending\": []}, \"needs\": []}'\n";
+  fs::permissions(bin, fs::perms::owner_all, ec);
+  std::atomic<bool> busy{true};
+  std::thread files([&] {  // another thread's reads, as the launcher's catalog, counts and log threads make
+    while (busy) {
+      const int fd = ::open("/dev/null", O_RDONLY);  // no close-on-exec, as fopen and ifstream open
+      if (fd >= 0) ::close(fd);
+    }
+  });
+  std::atomic<int> answered{0};
+  std::mutex mu;
+  std::vector<std::string> failed;
+  for (int round = 0; round < 25; ++round) {
+    std::vector<std::thread> at_once;
+    for (int t = 0; t < 8; ++t)
+      at_once.emplace_back([&] {
+        rekit::Status s;
+        std::string why;
+        if (sdlfe::games::kit_status(bin, &s, {}, 10, &why) && s.version == "1.0.0") return void(++answered);
+        std::lock_guard<std::mutex> l(mu);
+        failed.push_back(why);
+      });
+    for (std::thread& t : at_once) t.join();
+  }
+  busy = false;
+  files.join();
+  std::printf("  %d of 200 answered, %zu failed\n", answered.load(), failed.size());
+  for (size_t i = 0; i < failed.size() && i < 5; ++i) std::printf("    %s\n", failed[i].c_str());
+  EXPECT(answered == 200 && failed.empty());
+}
+#endif
