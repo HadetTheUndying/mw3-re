@@ -142,11 +142,20 @@ function Check-Real() {
   $now = if (Test-Path -LiteralPath $RealRootRecord) { (Get-FileHash -LiteralPath $RealRootRecord).Hash } else { 'none' }
   if ($now -ne $RealRootHash) { $script:Tripped += 'battletech-root.txt' }
 }
+# A real-named shortcut that is as it was is never touched (a player's own, perhaps held by OneDrive): only one a
+# case changed or removed is put back, and one a case made is removed. The twins' names and the pin: removed.
 function Restore-Links() {
   foreach ($k in $LinkDirs.Keys) {
-    foreach ($n in $LinkNames) { $f = Join-Path $LinkDirs[$k] $n; if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+    foreach ($n in $LinkNames) {
+      $f = Join-Path $LinkDirs[$k] $n
+      $was = @($SavedList | Where-Object { $_.Dir -eq $k -and $_.Name -eq $n })
+      $there = Test-Path -LiteralPath $f
+      if ($was.Count) {
+        if ($there -and (Get-FileHash -LiteralPath $f).Hash -eq $was[0].Hash) { continue }
+        Copy-Item -LiteralPath (Join-Path (Join-Path $Saved $k) $n) $LinkDirs[$k] -Force
+      } elseif ($there) { Remove-Item -LiteralPath $f -Force }
+    }
   }
-  foreach ($s in $SavedList) { Copy-Item -LiteralPath (Join-Path (Join-Path $Saved $s.Dir) $s.Name) $LinkDirs[$s.Dir] }
 }
 
 # --- The Setups ------------------------------------------------------------------------------------------
