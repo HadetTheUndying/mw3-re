@@ -3835,6 +3835,89 @@ TEST(sdl_program_launcher_update_button_pulses) {
   EXPECT(low.low > 500 && low.high == 0 && high.high > 500 && high.low == 0);
   EXPECT(none.low == 0 && none.high == 0);
 }
+
+// CHECK FOR UPDATES' box (2026-11-29, the owner: centred lines of different lengths looked bad): a list flush left, each
+// name and its version apart, the versions in one amber column. Drawn with the launcher and two games to update (names
+// of different lengths); each line of the list read from the shot: its light text's left edge, its amber's.
+TEST(sdl_program_launcher_update_box_lists_flush_left) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const std::string dir = std::string(MW3_TEST_TMP) + "/update_box_left";
+  fs::remove_all(dir, ec);
+  for (const char* d : {"/api", "/wd/music", "/games/pm", "/games/mw1"}) fs::create_directories(dir + d, ec);
+  std::ofstream(dir + "/wd/music/track02.wav") << "x";  // music there: no notes screen
+#if defined(__APPLE__)
+  const std::string tail = "-mac.dmg";
+#else
+  const std::string tail = "-x86_64.AppImage";
+#endif
+  auto rel = [&](const std::string& tag, const std::string& stem) {
+    return "[{\"tag_name\": \"" + tag + "\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [{\"name\": \"" + stem + tail +
+           "\", \"size\": 1000, \"browser_download_url\": \"file:///nowhere/x\"}, {\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file:///nowhere/s\"}]}]";
+  };
+  for (const auto& [key, prog, tag] : {std::tuple<std::string, std::string, std::string>{"pm", "mw3pm", "pm-v1.2.3"}, {"mw1", "mw1", "mw1-v1.0.7"}}) {
+    std::ofstream(dir + "/games/" + key + "/" + prog) << "#!/bin/sh\nexit 0\n";
+    fs::permissions(dir + "/games/" + key + "/" + prog, fs::perms::owner_all);
+    std::ofstream(dir + "/games/" + key + "/rebuild-game.txt") << "# x\ngame=" << key << "\ntag=" << tag << "\nfile=x\nsha256=x\nfrom=github\n";
+  }
+  std::ofstream(dir + "/api/mech3-pm-re.json") << rel("pm-v1.2.5", "PM-Rebuild-pm-v1.2.5");
+  std::ofstream(dir + "/api/mech1-remake-re.json") << rel("mw1-v1.0.9", "MW1-Remake-mw1-v1.0.9");
+  for (const char* repo : {"mech3-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"}) std::ofstream(dir + "/api/" + repo + ".json") << "[]";
+  std::ofstream(dir + "/api/launcher.json") << rel("v98.1.0", "BattleTech-Launcher-98.1.0");
+  const std::vector<std::pair<std::string, std::string>> env{{"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"},
+                                                             {"MW3_UPDATE_API", "file://" + dir + "/api/launcher.json"}, {"MW3_LAUNCHER_SHOT_SIZE", "854x480"},
+                                                             {"MW3_NO_IMPORT", "1"}, {"MW3_MW1_BIN", ""}};
+  for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
+  const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--launcher-shot", dir + "/box.bmp", "--launcher-screen", "updatebox"}, dir + "/shot.log");
+  for (const auto& [k, v] : env) unsetenv(k.c_str());
+  int status = 0;
+  EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  std::ifstream f(dir + "/shot.log");
+  const std::string log((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  EXPECT(has(log, "launcher: updates: Ready to update: Pirate's Moon 1.2.5, MechWarrior 1 Remake 1.0.9.\n"));
+  // The cover dims all else: what is bright is the box's. A line: a band of rows under 25 pixels high with light text
+  // (the title is amber alone; a button is taller).
+  struct Line { int top, bottom, light_left = 9999, light_right = -1, amber_left = 9999; };
+  std::vector<Line> lines;
+  SDL_Surface* img = SDL_LoadBMP((dir + "/box.bmp").c_str());
+  SDL_Surface* s = img ? SDL_ConvertSurface(img, SDL_PIXELFORMAT_ARGB8888) : nullptr;
+  auto px = [&](int x, int y) { return static_cast<const uint32_t*>(s->pixels)[y * (s->pitch / 4) + x]; };
+  auto light = [](uint32_t p) { return std::min({p >> 16 & 0xff, p >> 8 & 0xff, p & 0xff}) > 190; };
+  auto amber = [](uint32_t p) { const uint32_t r = p >> 16 & 0xff, g = p >> 8 & 0xff, b = p & 0xff; return r > 220 && g > 140 && g < 200 && b < 120; };
+  // Inside the box's amber border alone: its top edge the first row that is mostly amber.
+  int box_top = -1, box_left = 0, box_right = 0;
+  for (int y = 0; s && y < s->h && box_top < 0; ++y) {
+    int n = 0, first = -1, last = -1;
+    for (int x = 0; x < s->w; ++x)
+      if (amber(px(x, y))) ++n, last = x, first = first < 0 ? x : first;
+    if (n > s->w / 3) box_top = y, box_left = first + 4, box_right = last - 4;
+  }
+  EXPECT(box_top >= 0);
+  for (int y = box_top + 4, top = -1; s && box_top >= 0 && y <= s->h; ++y) {
+    bool any = false;
+    for (int x = box_left; y < s->h && x < box_right && !any; ++x) any = light(px(x, y)) || amber(px(x, y));
+    if (any && top < 0) top = y;
+    if (any || top < 0) continue;
+    Line l{top, y};
+    for (int yy = top; yy < y; ++yy)
+      for (int x = box_left; x < box_right; ++x) {
+        if (light(px(x, yy))) l.light_left = std::min(l.light_left, x), l.light_right = std::max(l.light_right, x);
+        if (amber(px(x, yy))) l.amber_left = std::min(l.amber_left, x);
+      }
+    if (y - top < 25 && l.light_right >= 0) lines.push_back(l);
+    top = -1;
+  }
+  if (s) SDL_DestroySurface(s);
+  if (img) SDL_DestroySurface(img);
+  for (const Line& l : lines) std::printf("  line at y %d-%d: light %d-%d, amber from %d\n", l.top, l.bottom, l.light_left, l.light_right, l.amber_left);
+  EXPECT(lines.size() == 3);  // the launcher, Pirate's Moon, MechWarrior 1 Remake
+  for (const Line& l : lines) {
+    EXPECT(std::abs(l.light_left - lines[0].light_left) <= 3);  // the names in one column (a glyph's own edge apart)
+    EXPECT(l.amber_left < 9999 && std::abs(l.amber_left - lines[0].amber_left) <= 3);  // each with its version, in one column
+    for (const Line& o : lines) EXPECT(l.amber_left > o.light_right);  // to the right of every name
+  }
+  fs::remove_all(dir, ec);
+}
 #endif
 
 
