@@ -2053,7 +2053,10 @@ or family lookup.
 A game's folder holding only `user-data` counts as empty for an install (`bare_folder`: the launcher makes it before
 the game is there). `user-data` stays through every install, update and uninstall (`stays_in_folder`), as on the
 kit's stay list. A launcher without `portable.txt` takes it out of a game's zip as it installs it (`install_release`,
-`install_file`): a game it installs keeps the user folder, as its launcher does, so the two still share one.
+`install_file`): a game it installs keeps the user folder, as its launcher does, so the two still share one. An update
+keeps what the folder had (the lead, 2026-11-30). A `portable.txt` in the copy's file list came with it (a portable
+launcher's install), so the zip's replaces it. One the list doesn't name is the player's file, kept in place as their
+data (`data_of`), so the zip's is dropped. Either way the copy stays portable.
 
 Later: an MW3 linked elsewhere (a Setup's, another zip's) keeps its own folder whatever the launcher's. The fix is to
 pass `--write-dir` to mw3, as to mw3pm.
@@ -2062,8 +2065,10 @@ Test: `launcher_portable_shares_mw3s_portable_folder`. A portable launcher (the 
 test build) gets these folders: its write dir, Pirate's Moon's, the family place, the cache and the record. It writes
 its mw3.cfg, log and `install/` into MW3's folder before MW3 is there. MW3 then installs from a zip holding
 `portable.txt` into that folder: `portable.txt` is kept, MW3's own `portable_mode` names the launcher's write dir, and
-the launcher's files are all still there. The same zip installed by a usual launcher comes without `portable.txt`, and
-nothing is written to HOME.
+the launcher's files are all still there. The same zip installed by a usual launcher comes without `portable.txt`, an
+update by a usual launcher keeps the folder's own (one the player made, and the portable launcher's copy), and nothing
+is written to HOME. Breaks: always stripped, and always kept: caught (the portable launcher's copy loses it; the
+player's refuses the update).
 
 **Checks** (`tools/windows/check_install.ps1`): after each Setup run, what is registered in which hive and
 where, the uninstaller, the shortcuts, the earlier registration's fate (gone, or MechWarrior 3 alone kept with

@@ -5688,7 +5688,7 @@ TEST(sdl_program_launcher_whats_new_after_an_update) {
 // shares the usual one. Its write dir is <its folder>/MechWarrior 3/user-data, the folder the MW3 it installs there from
 // the zip (portable.txt kept) finds for itself, so the two read and write one mw3.cfg, mw3.log and install/. Its own
 // user-data holds the family record and the catalog cache. A launcher without it installs the same zip without
-// portable.txt (the game keeps the user folder, as its launcher does). The Mac reads the mark here through the kit's
+// portable.txt (the game keeps the user folder, as its launcher does), except into a folder that had one. The Mac reads the mark here through the kit's
 // test build (REKIT_PORTABLE_ANY_SYSTEM).
 TEST(launcher_portable_shares_mw3s_portable_folder) {
   namespace fs = std::filesystem;
@@ -5759,6 +5759,17 @@ TEST(launcher_portable_shares_mw3s_portable_folder) {
   const sdlfe::games::Done d2 = sdlfe::games::install_file((top / "games2").string(), [&](u::Game) { return other.string(); }, zip, "", nullptr);
   std::printf("usual launcher's install: %s\n", d2.words.c_str());
   EXPECT(d2.ok && fs::is_regular_file(other / "mw3", ec) && !fs::exists(other / rekit::kPortableMark, ec));
+  // An update keeps what the folder had (the lead, 2026-11-30): a copy the player made portable stays portable.
+  std::ofstream(other / rekit::kPortableMark) << "the player's\n";
+  const sdlfe::games::Done d3 = sdlfe::games::install_file((top / "games2").string(), [&](u::Game) { return other.string(); }, zip, "", nullptr);
+  std::printf("usual launcher's update of a portable copy: %s\n", d3.words.c_str());
+  EXPECT(d3.ok && fs::is_regular_file(other / rekit::kPortableMark, ec));
+  // And the copy the portable launcher installed (its portable.txt in the copy's file list), updated by a usual one: still
+  // portable, its user-data as it was.
+  const sdlfe::games::Done d4 = sdlfe::games::install_file((top / "games").string(), [&](u::Game) { return mw3.string(); }, zip, "", nullptr);
+  std::printf("usual launcher's update of the portable launcher's copy: %s\n", d4.words.c_str());
+  EXPECT(d4.ok && fs::is_regular_file(mw3 / rekit::kPortableMark, ec) && rekit::portable_mode(mw3.string()).on &&
+         fs::is_regular_file(fs::path(wd) / "mw3launcher.log", ec));
   EXPECT(!fs::exists(top / "home", ec));  // nothing in the user folders
   for (const auto& [n, v] : was) v == "\x01" ? unsetenv(n.c_str()) : setenv(n.c_str(), v.c_str(), 1);
   fs::remove_all(top, ec);

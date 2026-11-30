@@ -414,11 +414,20 @@ bool is_ours(const fs::path& dir, u::Game g) {  // the launcher's record for g
 bool marked_for(const fs::path& dir, u::Game g) {
   return read_text(dir / rekit::kGameFolderMark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos;
 }
-// portable.txt (every Windows zip ships it): a game installed by a portable launcher stays portable; one installed by a
-// Setup's launcher keeps the user folder, as its launcher does, so the two share it (rekit/portable.h).
-void portable_as_launcher(const std::string& prog) {
+// portable.txt (every Windows zip ships it): a game installed by a portable launcher is portable; one installed by a
+// Setup's launcher keeps the user folder, as its launcher does, so the two share it (rekit/portable.h). An update keeps
+// what the folder `into` had (the lead, 2026-11-30): its copy's own portable.txt (in its file list) is replaced by the
+// zip's; one the player put there is the player's file, kept in place (data_of), so the zip's is dropped.
+void portable_as_launcher(const std::string& prog, const fs::path& into) {
   std::error_code ec;
-  if (!rekit::portable().on) fs::remove(fs::path(prog).parent_path() / rekit::kPortableMark, ec);
+  bool keep = rekit::portable().on;
+  if (fs::exists(into / rekit::kPortableMark, ec)) {
+    std::vector<rekit::ManifestEntry> listed;
+    keep = false;
+    if (rekit::parse_manifest(read_text(into / rekit::kFilesManifest), &listed))
+      for (const rekit::ManifestEntry& m : listed) keep = keep || m.path == rekit::kPortableMark;
+  }
+  if (!keep) fs::remove(fs::path(prog).parent_path() / rekit::kPortableMark, ec);
 }
 
 bool stays_in_folder(const fs::path& name, u::Game g) {
@@ -877,7 +886,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     return d.words = file->name + " does not hold " + name + "'s program, so nothing was installed.", d;
   }
   make_runnable(inside);
-  portable_as_launcher(inside);
+  portable_as_launcher(inside, folder ? fs::path(root) : fs::path(root) / u::game_info(g).key);
   list_package(staged);
   if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, r.tag, file->name, got, "github"})) ||
       !(folder ? put_in_folder(root, g, &error) : put_in_place(root, g, staged, &error))) {
@@ -942,15 +951,15 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   d.game = g;
   const std::string prog = program_in(staged.string(), g);
   make_runnable(prog);
-  portable_as_launcher(prog);
+  // Into the game's folder L (2026-11-28), its program directly in it; the games folder's <key> only for a copy of an
+  // older launcher's there while L can't take it.
+  const std::string folder = folder_of ? folder_of(g) : std::string();
+  portable_as_launcher(prog, !folder.empty() ? fs::path(folder) : fs::path(root) / u::game_info(g).key);  // L, as almost always
   std::string tag = program_version(prog);
   if (tag.empty()) tag = "unknown";
   list_package(staged);
   if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, tag, name, sha256, "file"})))
     return fail("Nothing was installed: " + error + ".");
-  // Into the game's folder L (2026-11-28), its program directly in it; the games folder's <key> only for a copy of an
-  // older launcher's there while L can't take it.
-  const std::string folder = folder_of ? folder_of(g) : std::string();
   std::string why;
   const bool in_folder = !folder.empty() && (mend_folder(folder, g), can_place(folder, g, &why));
   if (!folder.empty() && !in_folder) {
