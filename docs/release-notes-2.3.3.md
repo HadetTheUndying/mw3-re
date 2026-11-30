@@ -1,4 +1,4 @@
-# Launcher 2.3.3 (2026-11-30)
+# Launcher 2.3.3 (2026-12-01)
 
 A small update to 2.3.2: LINK starts in the right place, taskbar pins follow the launcher, and Setups run by another
 account's administrator do the right thing for you.
