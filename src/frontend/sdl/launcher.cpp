@@ -6,6 +6,7 @@
 #include "frontend/sdl/log_start.h"
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/launcher_folder.h"
+#include "frontend/sdl/launcher_pick_start.h"
 #include "frontend/sdl/font_search.h"
 #include "frontend/sdl/text_fit.h"
 
@@ -862,6 +863,7 @@ class Launcher {
   // The ask waits a frame: the system's call blocks (a second on the Mac, 9 s
   // seen on a cold start), so the screen says so first (docs/launcher.md).
   bool ask_pending_ = false, ask_is_folder_ = false;
+  bool ask_link_ = false;  // a game page's LINK: the picker starts where its copy likely is (launcher_pick_start.h)
   const SDL_DialogFileFilter* ask_filters_ = nullptr;
   int ask_filter_count_ = 0;
   std::string confirm_text_, pending_source_;
@@ -3934,6 +3936,7 @@ void Launcher::ask_file(int what, const SDL_DialogFileFilter* filters, int n) {
     pick_.what = what, pick_.path.clear(), pick_.answered = pick_.cancelled = false;
   }
   asking_ = ask_pending_ = true, ask_shown_ = ask_is_folder_ = false;
+  ask_link_ = what == kGameLink;
   ask_filters_ = filters, ask_filter_count_ = n;
 }
 void Launcher::ask_folder(int what) {
@@ -3942,6 +3945,7 @@ void Launcher::ask_folder(int what) {
     pick_.what = what, pick_.path.clear(), pick_.answered = pick_.cancelled = false;
   }
   asking_ = ask_pending_ = ask_is_folder_ = true, ask_shown_ = false;
+  ask_link_ = false;
 }
 // The system's picker, once the frame with its notice is on screen (run).
 // MW3_LAUNCHER_PICKER=cancel (checks): no window, the ask answered as cancelled
@@ -3957,9 +3961,19 @@ void Launcher::open_picker() {
     const char* list[] = {check + 5, nullptr};
     Pick::done(&pick_, list, 0);
   }
-  else if (!sdlfe::open_picker({ask_is_folder_ ? sdlfe::PickerKind::kOpenFolder : sdlfe::PickerKind::kOpenFile, Pick::done,
-                                &pick_, win_, ask_filters_, ask_filter_count_, nullptr}))
-    std::printf("mw3: launcher: no picker in a run no player is at: cancelled\n");
+  else {
+    std::string start;  // only for the system's picker: a check reads nothing of the computer's
+    if (ask_link_ && page_game_ >= 0) {
+      const upgrades::update::Game g = upgrades::update::game_at(page_game_);
+      const sdlfe::pick_start::Start s = sdlfe::pick_start::find(g, sdlfe::pick_start::looks());
+      std::printf("mw3: launcher: games: %s: the picker starts at %s (%s)\n", upgrades::update::game_info(g).key,
+                  s.path.empty() ? "its own default" : s.path.c_str(), s.source.c_str());
+      start = s.path;
+    }
+    if (!sdlfe::open_picker({ask_is_folder_ ? sdlfe::PickerKind::kOpenFolder : sdlfe::PickerKind::kOpenFile, Pick::done,
+                             &pick_, win_, ask_filters_, ask_filter_count_, start.empty() ? nullptr : start.c_str()}))
+      std::printf("mw3: launcher: no picker in a run no player is at: cancelled\n");
+  }
   std::printf("mw3: launcher: the picker's call took %.0f ms\n", static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
 }
 

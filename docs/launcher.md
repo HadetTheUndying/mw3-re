@@ -982,6 +982,25 @@ plates, and GAME FILES and ADD FROM FILE were on the games' bottom row.)
   `program_of_pick`), checked as above, a development build allowed. Not the
   game: for one that serves its setup the pick is looked at as its game files
   instead (a .zip of the game was picked here), else said.
+  The picker starts where the copy most likely is (2026-11-30, `launcher_pick_start.h`), the player free to go
+  elsewhere; the first of these that exists, logged ("the picker starts at ... (source)"):
+  - Windows: its Setup's registration (its AppIds' uninstall entries, HKCU then HKLM, read only; one counts when
+    the program is in its folder, as the retired shared AppId's may be an old launcher's), then
+    `%LOCALAPPDATA%\Programs\BattleTech\<game>`, `Program Files\BattleTech\<game>`, the earlier Setups' folder
+    (`<Programs or Program Files>\MechWarrior 3 Rebuild`, `Pirate's Moon Rebuild`, ...), the recorded family
+    folder's `<game>`, the recorded family folder, Program Files.
+  - Mac: the app by its bundle id through LaunchServices (one holding the game's program, as MechWarrior 3's id is
+    the launcher app's too; LaunchServices lists every copy it has seen, gone, in the Trash or on a disk image
+    included, in no useful order, so those are dropped and one in an Applications folder comes first), then
+    `/Applications/BattleTech/<game>`, the recorded family folder's `<game>`, /Applications. Never the kit's
+    `default_family_root`, which tries writing in /Applications/BattleTech.
+  - Linux: the family folder's `<game>`, the family folder, home.
+  The program is preselected on Windows (SDL splits the path: the folder to `SetFolder`, the name to `SetFileName`,
+  so the dialog opens there with `mw3.exe` in its name box) and on the Mac (the .app's folder, its name in the
+  panel's name field); Linux's portal takes a folder only. A folder ends with its separator (SDL takes what follows
+  the last one as a file name). Looked up only when the system's picker opens: a check's `MW3_LAUNCHER_PICKER`
+  reads nothing of the computer's. Check: `launcher_pick_start_places_in_order` (each platform's places with
+  stand-in folders, a stand-in registry and LaunchServices list, each added above the last and taking over).
 - INSTALL FROM A DOWNLOADED FILE: a game's own download (any game's: the file
   says which), as ADD FROM FILE did.
 

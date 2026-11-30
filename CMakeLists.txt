@@ -147,6 +147,7 @@ set(LAUNCHER_SOURCES
   src/frontend/sdl/launcher_settings.cpp
   src/frontend/sdl/launcher_folder.cpp
   src/frontend/sdl/launcher_pins.cpp
+  src/frontend/sdl/launcher_pick_start.cpp
   src/frontend/sdl/sdl_update.cpp
   src/frontend/sdl/sdl_games.cpp
   src/frontend/sdl/sdl_catalog.cpp
@@ -164,7 +165,7 @@ if(WIN32)
   target_link_libraries(mw3launcherlib PUBLIC ole32 uuid shell32)  # launcher_pins' shell links
 endif()
 if(APPLE)
-  target_link_libraries(mw3launcherlib PUBLIC "-framework Foundation")  # sdl_games' Dock and Finder calls (objc)
+  target_link_libraries(mw3launcherlib PUBLIC "-framework Foundation" "-framework CoreServices")  # sdl_games' Dock and Finder calls (objc); launcher_pick_start's LaunchServices
 endif()
 # Linux: the lettering's font from the system's when assets/launcher has none (launcher.cpp's font_path), its Latin
 # letters checked through SDL3_ttf. The Mac and Windows name their fonts' paths.

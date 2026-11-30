@@ -5379,6 +5379,109 @@ TEST(sdl_program_launcher_whats_new_after_an_update) {
 }
 #endif
 
+// The LINK picker's start (launcher_pick_start.h, 2026-11-30): each platform's places with stand-ins (folders under the
+// test's own; a stand-in registry and LaunchServices list; looks() never called, so nothing of this computer is read),
+// each one added above the last and taking over, the program preselected where the platform's picker shows a name.
+#include "frontend/sdl/launcher_pick_start.h"
+TEST(launcher_pick_start_places_in_order) {
+  namespace ps = sdlfe::pick_start;
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path root = fs::u8path(MW3_TEST_TMP_ROOT) / "pick-start";
+  fs::remove_all(root, ec);
+  fs::create_directories(root, ec);
+  upgrades::update::Game mw3 = {}, pm = {};
+  EXPECT(upgrades::update::game_of_key("mw3", &mw3) && upgrades::update::game_of_key("pm", &pm));
+  auto dir = [&](const fs::path& d) { fs::create_directories(d, ec); return d; };
+  auto file = [&](const fs::path& f) { fs::create_directories(f.parent_path(), ec); std::ofstream(f).put('x'); return f; };
+  auto folder = [](const fs::path& d, char sep) { return d.u8string() + sep; };
+  auto is = [](const ps::Start& s, const std::string& path, const char* source) {
+    const bool ok = s.path == path && s.source.rfind(source, 0) == 0;
+    if (!ok) std::printf("  start: %s (%s), not %s (%s)\n", s.path.c_str(), s.source.c_str(), path.c_str(), source);
+    return ok;
+  };
+
+  // Windows: its Setup, the family folder (for me, all users), an earlier Setup's folder, the recorded family folder's
+  // game folder and itself, Program Files.
+  std::map<std::string, std::string> registry;  // the stand-in uninstall entries: InstallLocation by key name
+  const fs::path w = root / "win", up = w / "Programs", pf = w / "Program Files", fam = w / "Games" / "BattleTech";
+  ps::Looks win;
+  win.os = ps::Os::kWindows;
+  win.setup_location = [&](const std::string& key) { auto it = registry.find(key); return it == registry.end() ? std::string() : it->second; };
+  win.user_programs = up.u8string(), win.program_files = pf.u8string(), win.family_root = fam.u8string();
+  EXPECT(is(ps::find(mw3, win), "", "none of its places"));
+  dir(pf);
+  EXPECT(is(ps::find(mw3, win), folder(pf, '\\'), "Program Files"));
+  dir(fam);
+  EXPECT(is(ps::find(mw3, win), folder(fam, '\\'), "the recorded family folder"));
+  dir(fam / "MechWarrior 3");
+  EXPECT(is(ps::find(mw3, win), folder(fam / "MechWarrior 3", '\\'), "the recorded family folder's game folder"));
+  dir(pf / "MechWarrior 3 Rebuild");
+  EXPECT(is(ps::find(mw3, win), folder(pf / "MechWarrior 3 Rebuild", '\\'), "an earlier Setup's folder"));
+  EXPECT(is(ps::find(pm, win), folder(fam, '\\'), "the recorded family folder"));  // another game's names: not its own
+  dir(up / "MechWarrior 3 Rebuild");
+  EXPECT(is(ps::find(mw3, win), folder(up / "MechWarrior 3 Rebuild", '\\'), "an earlier Setup's folder"));
+  dir(pf / "BattleTech" / "MechWarrior 3");
+  EXPECT(is(ps::find(mw3, win), folder(pf / "BattleTech" / "MechWarrior 3", '\\'), "the family folder (all users)"));
+  const fs::path me_exe = file(up / "BattleTech" / "MechWarrior 3" / "mw3.exe");
+  EXPECT(is(ps::find(mw3, win), me_exe.u8string(), "the family folder (only for me)"));  // the program preselected
+  // A Setup's folder without the program (the shared AppId's may be an old launcher's) is passed over.
+  file(w / "old launcher" / "mw3launcher.exe");
+  registry["{920C98A6-550D-41A3-839E-540B93B8F40D}_is1"] = (w / "old launcher").u8string();
+  EXPECT(is(ps::find(mw3, win), me_exe.u8string(), "the family folder (only for me)"));
+  const fs::path shared_exe = file(w / "shared" / "mw3.exe");
+  registry["{920C98A6-550D-41A3-839E-540B93B8F40D}_is1"] = (w / "shared").u8string();
+  EXPECT(is(ps::find(mw3, win), shared_exe.u8string(), "its Setup {920C98A6"));
+  const fs::path alone_exe = file(w / "alone" / "mw3.exe");
+  registry["{8C7000EA-0732-4C93-ACD2-A39F84FC8CCD}_is1"] = (w / "alone").u8string();
+  EXPECT(is(ps::find(mw3, win), alone_exe.u8string(), "its Setup {8C7000EA"));
+  EXPECT(is(ps::find(pm, win), folder(fam, '\\'), "the recorded family folder"));  // MechWarrior 3's Setups are not its
+
+  // Mac: the app by its bundle id (only one holding the game's program), the family folder, the recorded family
+  // folder's game folder, Applications.
+  std::vector<std::string> by_id;
+  const fs::path m = root / "mac", apps = m / "Applications", mfam = m / "home" / "Applications" / "BattleTech";
+  ps::Looks mac;
+  mac.os = ps::Os::kMac;
+  mac.apps_by_id = [&](const std::string& id) { return id == "com.owenmorgan.mw3rebuild" ? by_id : std::vector<std::string>{}; };
+  mac.applications = apps.u8string(), mac.family_root = mfam.u8string();
+  EXPECT(is(ps::find(mw3, mac), "", "none of its places"));
+  dir(apps);
+  EXPECT(is(ps::find(mw3, mac), folder(apps, '/'), "Applications"));
+  dir(mfam / "MechWarrior 3");
+  EXPECT(is(ps::find(mw3, mac), folder(mfam / "MechWarrior 3", '/'), "the recorded family folder's game folder"));
+  const fs::path game_app = m / "Applications" / "BattleTech" / "MechWarrior 3" / "MechWarrior 3.app";
+  file(game_app / "Contents" / "MacOS" / "mw3");
+  EXPECT(is(ps::find(mw3, mac), game_app.u8string(), "the family folder"));  // the app preselected
+  const fs::path launcher_app = m / "Elsewhere" / "MechWarrior 3.app", moved_app = m / "Elsewhere" / "Moved" / "MechWarrior 3.app";
+  file(launcher_app / "Contents" / "MacOS" / "mw3launcher");  // the launcher's app has the same bundle id
+  by_id = {launcher_app.u8string()};
+  EXPECT(is(ps::find(mw3, mac), game_app.u8string(), "the family folder"));
+  file(moved_app / "Contents" / "MacOS" / "mw3");
+  by_id = {launcher_app.u8string(), moved_app.u8string()};
+  EXPECT(is(ps::find(mw3, mac), moved_app.u8string(), "its bundle id"));
+  // One in an Applications folder before others, whatever LaunchServices' order (it lists every copy it has seen).
+  const fs::path kept_app = m / "home" / "Applications" / "Mine" / "MechWarrior 3.app";
+  file(kept_app / "Contents" / "MacOS" / "mw3");
+  mac.home = (m / "home").u8string();
+  by_id = {launcher_app.u8string(), moved_app.u8string(), kept_app.u8string()};
+  EXPECT(is(ps::find(mw3, mac), kept_app.u8string(), "its bundle id"));
+
+  // Linux: the family folder's game folder, the family folder, home; a folder only (the portal takes no file).
+  const fs::path l = root / "linux", home = l / "home", lfam = home / "BattleTech";
+  ps::Looks lin;
+  lin.os = ps::Os::kLinux;
+  lin.family_root = lfam.u8string(), lin.home = home.u8string();
+  EXPECT(is(ps::find(mw3, lin), "", "none of its places"));
+  dir(home);
+  EXPECT(is(ps::find(mw3, lin), folder(home, '/'), "home"));
+  dir(lfam);
+  EXPECT(is(ps::find(mw3, lin), folder(lfam, '/'), "the family folder"));
+  file(lfam / "MechWarrior 3" / "MW3-alone-v1.8.4-x86_64.AppImage");
+  EXPECT(is(ps::find(mw3, lin), folder(lfam / "MechWarrior 3", '/'), "the family folder's game folder"));
+  fs::remove_all(root, ec);
+}
+
 // Taskbar pins (launcher_pins.h, 2026-11-30): a Setup run over the shoulder leaves the user's pins going to the old,
 // removed launcher, and its next start points them here. Only a pin to a missing mw3launcher.exe that is not this one.
 #include "frontend/sdl/launcher_pins.h"
