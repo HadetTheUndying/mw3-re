@@ -48,6 +48,14 @@ namespace fs = std::filesystem;
 namespace {
 std::string narrow(const wchar_t* w) { return fs::path(w).u8string(); }
 
+// A shortcut's icon as stored (GetIconLocation gives it unexpanded and as written: %LOCALAPPDATA%, '/' and all),
+// as a path to compare with its target (GetPath gives that expanded, with '\\').
+std::string icon_path(const wchar_t* icon) {
+  wchar_t full[MAX_PATH * 4] = {};
+  const DWORD n = ExpandEnvironmentStringsW(icon, full, MAX_PATH * 4);
+  return lower(slashes(narrow(n > 0 && n <= MAX_PATH * 4 ? full : icon)));
+}
+
 // One shortcut: repointed when needs_repoint. Never Resolve: it would search the disk for a moved target itself.
 bool repoint_one(const fs::path& lnk, const std::string& own_exe) {
   IShellLinkW* link = nullptr;
@@ -68,7 +76,7 @@ bool repoint_one(const fs::path& lnk, const std::string& own_exe) {
         const fs::path to = fs::u8path(own_exe);
         link->SetPath(to.wstring().c_str());
         link->SetWorkingDirectory(to.parent_path().wstring().c_str());
-        if (SUCCEEDED(link->GetIconLocation(icon, MAX_PATH * 4, &icon_index)) && lower(narrow(icon)) == lower(old))
+        if (SUCCEEDED(link->GetIconLocation(icon, MAX_PATH * 4, &icon_index)) && icon_path(icon) == lower(slashes(old)))
           link->SetIconLocation(to.wstring().c_str(), icon_index);
         changed = SUCCEEDED(file->Save(nullptr, TRUE));
         std::printf("mw3: launcher: taskbar pin %s %s (it went to %s, which is gone)\n", lnk.filename().u8string().c_str(),

@@ -5411,12 +5411,12 @@ TEST(launcher_pins_to_a_missing_launcher_only) {
 #undef small
 namespace fs = std::filesystem;
 namespace {
-bool make_link(const fs::path& lnk, const fs::path& target) {
+bool make_link(const fs::path& lnk, const fs::path& target, const std::wstring& icon = L"") {
   IShellLinkW* link = nullptr;
   if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&link)))) return false;
   link->SetPath(target.wstring().c_str());
   link->SetWorkingDirectory(target.parent_path().wstring().c_str());
-  link->SetIconLocation(target.wstring().c_str(), 0);
+  link->SetIconLocation(icon.empty() ? target.wstring().c_str() : icon.c_str(), 0);
   IPersistFile* file = nullptr;
   bool ok = SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)));
   if (ok) ok = SUCCEEDED(file->Save(lnk.wstring().c_str(), TRUE)), file->Release();
@@ -5473,6 +5473,14 @@ TEST(launcher_pins_repointed_on_windows) {
   std::printf("  BattleTech.lnk: %s (in %s, icon %s)\n", a.target.c_str(), a.dir.c_str(), a.icon.c_str());
   EXPECT(same_path(a.target, own) && same_path(a.dir, own.parent_path()) && same_path(a.icon, own));
   EXPECT(same_path(read_link(dir / "pins" / "Other copy.lnk").target, here));
+  // Its icon stored with a variable, as a shell may write it: still the gone copy's, so it follows too.
+  _putenv_s("MW3_PINS_TEST_GONE", (dir / "gone2").u8string().c_str());
+  EXPECT(make_link(dir / "pins" / "Env icon.lnk", dir / "gone2" / "mw3launcher.exe", L"%MW3_PINS_TEST_GONE%\\mw3launcher.exe"));
+  EXPECT(sdlfe::pins::repoint_missing((dir / "pins").u8string(), own.u8string()) == 1);
+  const Link e = read_link(dir / "pins" / "Env icon.lnk");
+  std::printf("  Env icon.lnk: %s (icon %s)\n", e.target.c_str(), e.icon.c_str());
+  EXPECT(same_path(e.target, own) && same_path(e.icon, own));
+  _putenv_s("MW3_PINS_TEST_GONE", "");
   EXPECT(same_path(read_link(dir / "pins" / "MechWarrior 3.lnk").target, game));
   EXPECT(same_path(read_link(dir / "pins" / "This one.lnk").target, own));
   EXPECT(sdlfe::pins::repoint_missing((dir / "pins").u8string(), own.u8string()) == 0);  // once only
