@@ -801,6 +801,19 @@ beside it, in `MicroProse/Pirate's Moon`, and MechWarrior 1 Remake in
 them; deleting one starts that game over. The launcher's GAME FILES, MY DATA
 FOLDER moves a game's folder to another drive.
 
+## What the launcher sends
+
+Once for each install and each update it makes (a game's, or its own), the
+launcher sends one message to the rebuild's website (reverse-engineered.com)
+so I can count installs and updates: the game, the old and new version
+numbers, what did it (the launcher, or you installing a newer launcher
+yourself) and where the download came from (GitHub, the mirror, or none).
+Nothing else: no name, account, computer id or folder. A message that can't
+get through is dropped and never holds anything up. To turn it off, set
+`"send_update_counts": false` in `launcher-settings.json` in the folder
+above. Each game sends the same for what it does itself, with its own
+switch (its README says how).
+
 ## Known issues
 
 - **macOS: window tools can delay the mouse button by about a second.**

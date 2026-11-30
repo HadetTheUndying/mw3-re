@@ -5,6 +5,11 @@ account's administrator do the right thing for you.
 
 ## New
 
+- **The launcher counts installs as well as updates.** When you install a game, update one, or install or update
+  the launcher itself (from UPDATE AVAILABLE or by installing a newer version yourself), it sends one message to
+  reverse-engineered.com with only the game's name, the old and new version numbers, what did it and where the
+  download came from. Nothing about you or your computer is sent. To turn it off, set `"send_update_counts": false`
+  in `launcher-settings.json` in your MechWarrior 3 data folder (docs/launcher-config.md).
 - **LINK on a game's page starts where your copy most likely is.** The picker opens on the game's folder with its
   program already selected when it can find one: on Windows where its Setup installed it, then the BattleTech
   folders for you and for all users, then Program Files; on the Mac the game's app wherever it is (not one in the

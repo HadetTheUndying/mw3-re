@@ -4387,11 +4387,14 @@ TEST(launcher_original_leaves_a_slow_source_for_the_next) {
 #endif
 
 #if !defined(_WIN32)
-// Update counts (2.1.0, docs/launcher.md, Update counts), against a stand-in server: a game's UPDATE, installed and
-// checked, sends one GET to the catalog's "counts" (MW3_COUNTS_TO here) with the game, both versions, the launcher's
-// and where the package came from (github; mirror when GitHub's copy fails); a first install, send_update_counts
-// false, or a catalog without the field send nothing. The launcher's own update is sent by the new launcher from the
-// old one's note (taken once; one to another version is dropped). Every curl_get says MW3-Rebuild-launcher/<version>.
+// Counts (2.1.0; installs 2.4.0; docs/launcher.md, Counts), against a stand-in server: a game's UPDATE or DOWNLOAD,
+// installed and checked, sends one GET to the catalog's "counts" (MW3_COUNTS_TO here) with the game, both versions
+// (an install's from= empty), the launcher's, via=launcher and where the package came from (github; mirror when
+// GitHub's copy fails; none for INSTALL FROM A FILE); send_update_counts false or a catalog without the field send
+// nothing. The launcher's own update is sent by the new launcher from the old one's note (taken once; one to another
+// version is dropped); its own install (no version record, no launcher here before) and an update by hand (an older
+// record, no note) from launcher-version.txt, which keeps the highest version (an older launcher records nothing). A
+// check run without MW3_COUNTS_TO never sends to the catalog's address. Every curl_get says MW3-Rebuild-launcher/<version>.
 TEST(sdl_program_launcher_counts_updates) {
   namespace fs = std::filesystem;
   std::error_code ec;
@@ -4450,24 +4453,44 @@ TEST(sdl_program_launcher_counts_updates) {
     bool mirror;        // GitHub's copy missing: the download from the other home
     const char* note;   // the old launcher's note, its to= ("" none; "SELF" this build's version)
     const char* want;   // the request's line, "" none
+    const char* record = "SELF";  // launcher-version.txt's version ("" none; "SELF" this build's)
+    bool seen = false;            // a launcher ran here before: its mw3launcher.log there
+    int work = -1;                // 1 the btech DOWNLOAD/UPDATE pressed, 2 INSTALL FROM A FILE, 0 none (-1: 1 unless a note)
+    bool site = false;            // no MW3_COUNTS_TO: the catalog's counts (the stand-in) used as a player's would be
+    const char* left = "";        // launcher-version.txt's version after ("" not checked; "SELF" this build's)
   };
-  const std::string self = "kind=self&game=launcher&from=1.9.9&to=" + version + "&launcher=" + version + "&src=github";
-  const std::string upd = "kind=update&game=btech&from=0.1.0&to=0.2.0&launcher=" + version;
+  const std::string self = "kind=self&game=launcher&from=1.9.9&to=" + version + "&launcher=" + version + "&via=launcher&src=github";
+  const std::string upd = "kind=update&game=btech&from=0.1.0&to=0.2.0&launcher=" + version + "&via=launcher";
   const std::string want_github = upd + "&src=github", want_mirror = upd + "&src=mirror";
+  const std::string inst = "kind=install&game=btech&from=&to=0.2.0&launcher=" + version + "&via=launcher&src=github";
+  const std::string file = "kind=install&game=btech&from=&to=0.2.0&launcher=" + version + "&via=launcher&src=none";
+  const std::string own = "kind=install&game=launcher&from=&to=" + version + "&launcher=" + version + "&via=launcher&src=none";
+  const std::string hand = "kind=update&game=launcher&from=1.0.0&to=" + version + "&launcher=" + version + "&via=hand&src=none";
   const Case cases[] = {
       {"update", true, true, false, false, "", want_github.c_str()},
       {"mirror", true, true, false, true, "", want_mirror.c_str()},
-      {"install", false, true, false, false, "", ""},
+      {"install", false, true, false, false, "", inst.c_str()},
       {"off", true, true, true, false, "", ""},
       {"no_field", true, false, false, false, "", ""},
-      {"self", false, true, false, false, "SELF", self.c_str()},
+      {"self", false, true, false, false, "SELF", self.c_str(), "1.9.9", false, -1, false, "SELF"},  // the old one's record: the note, not a hand update
       {"self_other", false, true, false, false, "0.0.1", ""},
+      {"file", false, true, false, false, "", file.c_str(), "SELF", false, 2},
+      {"launcher_install", false, true, false, false, "", own.c_str(), "", false, 0, false, "SELF"},
+      {"launcher_seen", false, true, false, false, "", "", "", true, 0, false, "SELF"},
+      {"launcher_hand", false, true, false, false, "", hand.c_str(), "1.0.0", false, 0, false, "SELF"},
+      {"launcher_older", false, true, false, false, "", "", "99.0.0", false, 0, false, "99.0.0"},
+      {"launcher_hand_off", false, true, true, false, "", "", "1.0.0", false, 0, false, "SELF"},
+      {"check_run", true, true, false, false, "", "", "SELF", false, 1, true},
   };
   for (const Case& c : cases) {
     const std::string dir = base + "/" + c.name;
     for (const char* d : {"/api", "/backup", "/games", "/wd/music", "/tmp", "/rel"}) fs::create_directories(dir + d, ec);
     std::ofstream(dir + "/wd/music/track02.wav") << "x";
     if (c.off) std::ofstream(dir + "/wd/launcher-settings.json") << "{\"send_update_counts\": false}";
+    const auto self_or = [&](const char* v) { return std::strcmp(v, "SELF") == 0 ? version : std::string(v); };
+    if (*c.record) std::ofstream(dir + "/wd/launcher-version.txt") << "version=" << self_or(c.record) << "\n";
+    if (c.seen) std::ofstream(dir + "/wd/mw3launcher.log") << "an earlier start\n";
+    const int work = c.work >= 0 ? c.work : *c.note ? 0 : 1;
     if (*c.note)
       std::ofstream(dir + "/wd/launcher-updated.txt") << "from=1.9.9\nto=" << (std::strcmp(c.note, "SELF") == 0 ? version : std::string(c.note)) << "\nsrc=github\n";
     for (const char* repo : {"mech3-pm-re", "mech1-remake-re", "mech1-re", "inception-re", "inception-remake-re", "revenge-re"})
@@ -4483,17 +4506,19 @@ TEST(sdl_program_launcher_counts_updates) {
       fs::permissions(dir + "/games/btech/btech", fs::perms::owner_all);
     }
     const std::string zip = dir + "/rel/btech-v0.2.0-test.zip";
+    // The package's program names its version (INSTALL FROM A FILE reads it), after its exit, never run.
+    const std::string sh2 = sh + "# MW3-PROGRAM" + "-VERSION:btech-v0.2.0" + std::string(1, '\0') + "\n";
     {
       archive* z = archive_write_new();
       archive_write_set_format_zip(z);
       archive_write_open_filename(z, zip.c_str());
       archive_entry* e = archive_entry_new();
       archive_entry_set_pathname(e, "btech");
-      archive_entry_set_size(e, static_cast<la_int64_t>(sh.size()));
+      archive_entry_set_size(e, static_cast<la_int64_t>(sh2.size()));
       archive_entry_set_filetype(e, AE_IFREG);
       archive_entry_set_perm(e, 0755);
       archive_write_header(z, e);
-      archive_write_data(z, sh.data(), sh.size());
+      archive_write_data(z, sh2.data(), sh2.size());
       archive_entry_free(e);
       archive_write_close(z);
       archive_write_free(z);
@@ -4508,7 +4533,9 @@ TEST(sdl_program_launcher_counts_updates) {
     std::ofstream(dir + "/api/battletech-re.json") << list(c.mirror ? "file://" + dir + "/rel/gone.zip" : "file://" + zip);  // GitHub's
     std::ofstream(dir + "/backup/battletech-re.json") << list("file://" + zip);
     std::ofstream(dir + "/catalog.json")
-        << "{\"catalog\": 1, \"revision\": 4, " << (c.field ? "\"counts\": \"https://reverse-engineered.com/launcher/hit\", " : "")
+        << "{\"catalog\": 1, \"revision\": 4, "
+        // site: a name that never resolves (.invalid, RFC 2606): a check run that sent would log its address
+        << (!c.field ? "" : c.site ? "\"counts\": \"https://counts.invalid/hit\", " : "\"counts\": \"https://reverse-engineered.com/launcher/hit\", ")
         << "\"families\": [{\"key\": \"bt\", \"name\": \"BattleTech\", \"order\": 4}], \"games\": [{\"key\": \"btech\", \"family\": \"bt\", "
            "\"order\": 7, \"state\": \"released\", \"name\": \"BattleTech Rebuild\", \"title\": \"T\", \"heading\": \"H\", \"button\": \"B\", "
            "\"description\": \"A line.\", \"repo\": \"battletech-re\", \"tag_prefix\": \"btech-v\", \"program\": \"btech\", \"assets\": {\"windows\": "
@@ -4516,10 +4543,11 @@ TEST(sdl_program_launcher_counts_updates) {
     std::vector<std::pair<std::string, std::string>> env{
         {"MW3_GAMES_API", c.mirror ? "file://" + dir + "/backup/{repo}.json|file://" + dir + "/api/{repo}.json" : "file://" + dir + "/api/{repo}.json"},
         {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/catalog.json"}, {"MW3_LAUNCHER_FRAMES", "300"},
-        {"MW3_NO_IMPORT", "1"}, {"TMPDIR", dir + "/tmp"}, {"MW3_COUNTS_TO", "http://127.0.0.1:" + std::to_string(port) + "/hit"},
+        {"MW3_NO_IMPORT", "1"}, {"TMPDIR", dir + "/tmp"}, {"MW3_COUNTS_TO", c.site ? "" : "http://127.0.0.1:" + std::to_string(port) + "/hit"},
         {"MW3_DOWNLOAD_LOCAL_HTTP", "1"}, {"MW3_CURL_ARGS_TO", dir + "/curl-args"}, {"MW3_PM_BIN", ""}, {"MW3_MW1_BIN", ""},
         {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
-    if (!*c.note) env.push_back({"MW3_LAUNCHER_GAME_INSTALL", "btech"});
+    if (work == 1) env.push_back({"MW3_LAUNCHER_GAME_INSTALL", "btech"});
+    if (work == 2) env.push_back({"MW3_LAUNCHER_INSTALL_FILE", "1"}), env.push_back({"MW3_LAUNCHER_PICKER", "path:" + zip});
     const char* tmp_was = std::getenv("TMPDIR");
     const std::string tmp_keep = tmp_was ? tmp_was : "";
     size_t before;
@@ -4553,7 +4581,10 @@ TEST(sdl_program_launcher_counts_updates) {
     } else {
       EXPECT(mine.empty());
     }
-    if (c.installed && !*c.note) EXPECT(has(log, "games: btech now btech-v0.2.0 at "));
+    if ((c.installed && work == 1) || work == 2) EXPECT(has(log, "games: btech now btech-v0.2.0 at "));
+    if (*c.left) EXPECT(read(dir + "/wd/launcher-version.txt").find("\nversion=" + self_or(c.left) + "\n") != std::string::npos ||
+                        read(dir + "/wd/launcher-version.txt").rfind("version=" + self_or(c.left) + "\n", 0) == 0);
+    if (c.site) EXPECT(has(log, "not sent (a check run)") && !has(log, "counts.invalid/hit?"));
     if (c.off) EXPECT(has(log, "not sent (send_update_counts is off)"));
     if (!c.field) EXPECT(has(log, "not sent (the catalog names no counts address)"));
     if (std::strcmp(c.name, "self_other") == 0) EXPECT(has(log, ("counts: an update note to 0.0.1, but this is " + version + ": not sent").c_str()));

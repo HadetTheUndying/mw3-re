@@ -383,16 +383,20 @@ class Launcher {
 
  private:
   void start_catalog_fetch(const char* why);
-  // Update counts (2.1.0, docs/launcher.md, Update counts): a finished update reported once, on its own thread, when the
+  // Counts (2.1.0, docs/launcher.md, Counts): a finished update reported once, on its own thread, when the
   // catalog in use names "counts" and send_update_counts is on. MW3_COUNTS_TO (checks): sent there instead.
-  void count_update(const std::string& kind, const std::string& game, const std::string& from, const std::string& to, bool github);
+  // Installs too (docs/launcher.md, Counts): `src` github|mirror|none, `via` launcher|hand. A check run (hidden, a
+  // shot) sends only to MW3_COUNTS_TO, never to the catalog's address.
+  void count_update(const std::string& kind, const std::string& game, const std::string& from, const std::string& to, const std::string& src,
+                    const std::string& via = "launcher");
   std::vector<std::thread> counts_th_;
-  std::string count_from_, count_to_;  // the game update under way (install_game_now): from and to which tag; "" an install
+  // The game work under way (install_game_now, install_file_go): "update", "install" (a DOWNLOAD), "file" (INSTALL FROM
+  // A FILE), "" nothing counted (a --update the game counts itself); from and to which tag.
+  std::string count_kind_, count_from_, count_to_;
   struct SelfCount {
-    std::string from, to;
-    bool github = false;
+    std::string kind = "self", from, to, src = "github", via = "launcher";
   };
-  std::optional<SelfCount> self_count_;  // the launcher's own update, from the old one's note, until the catalog is known
+  std::vector<SelfCount> self_count_;  // the launcher's own install or update, until the catalog is known
   void self_count_try(bool final);       // sent once the catalog in use names counts; dropped at `final` when it never does
   job::Part game_part(int i, const char* words) const;
   void add_original_parts(int i, std::vector<job::Part>* parts) const;
@@ -1520,7 +1524,8 @@ void Launcher::take_catalog() {
   layout();
 }
 
-void Launcher::count_update(const std::string& kind, const std::string& game, const std::string& from, const std::string& to, bool github) {
+void Launcher::count_update(const std::string& kind, const std::string& game, const std::string& from, const std::string& to, const std::string& src,
+                            const std::string& via) {
   if (!settings::on(settings::kSendUpdateCounts)) {
     std::printf("mw3: launcher: counts: %s %s %s to %s not sent (send_update_counts is off)\n", kind.c_str(), game.c_str(), from.c_str(), to.c_str());
     return;
@@ -1531,15 +1536,17 @@ void Launcher::count_update(const std::string& kind, const std::string& game, co
     return;
   }
   if (const char* to_here = SDL_getenv("MW3_COUNTS_TO"); to_here && *to_here) base = to_here;  // checks: a stand-in server
-  counts_th_.emplace_back([url = sdlfe::count_url(base, kind, game, from, to, github)] { sdlfe::send_count(url); });
+  else if (check_run_) {  // a check's launcher never counts at the site (each one's fresh folder is a "first install")
+    std::printf("mw3: launcher: counts: %s %s %s to %s not sent (a check run)\n", kind.c_str(), game.c_str(), from.c_str(), to.c_str());
+    return;
+  }
+  counts_th_.emplace_back([url = sdlfe::count_url(base, kind, game, from, to, via, src)] { sdlfe::send_count(url); });
 }
 
 void Launcher::self_count_try(bool final) {
-  if (!self_count_) return;
+  if (self_count_.empty()) return;
   if (upgrades::update::active_catalog().counts.empty() && !final) return;  // the fetched catalog may name it
-  const SelfCount c = *self_count_;
-  self_count_.reset();
-  count_update("self", "launcher", c.from, c.to, c.github);
+  for (const SelfCount& c : std::exchange(self_count_, {})) count_update(c.kind, "launcher", c.from, c.to, c.src, c.via);
 }
 
 // A game's release as a part of the bar: the file for this computer, its size from the releases list.
@@ -1896,7 +1903,8 @@ void Launcher::install_game_now(int i) {
   work_->kind = Work::kGameInstall;
   auto done = game_done_ = std::make_shared<sdlfe::games::Done>();
   const Release r = checks_[i].release;
-  count_from_ = update && !asks ? tag_of(i) : std::string(), count_to_ = update && !asks ? r.tag : std::string();  // an install counts nothing
+  count_kind_ = asks ? "" : update ? "update" : "install";  // a --update the game counts itself
+  count_from_ = update && !asks ? tag_of(i) : std::string(), count_to_ = asks ? std::string() : r.tag;
   if (std::string& was = seen(game_info(g).key); update && was.empty() && !tag_of(i).empty()) was = tag_of(i), write_seen();  // WHAT'S NEW lands after it
   // Into the game's folder L (2026-11-28): the picked one, else the family folder's. An older launcher's copy elsewhere
   // (<games>/<key>, <L>/<key>) is updated where it is only while L can't take the new one; else it goes once the new
@@ -1943,7 +1951,7 @@ void Launcher::install_game_now(int i) {
 
 void Launcher::install_file_go() {
   if (work_ || install_file_.empty()) return;
-  confirm_go_ = 0, work_game_ = -1, count_from_.clear(), count_to_.clear();  // a file of the player's: never counted
+  confirm_go_ = 0, work_game_ = -1, count_from_.clear(), count_to_.clear(), count_kind_ = "file";  // counted once installed: its game known then
   work_ = std::make_unique<Work>();
   work_->kind = Work::kGameInstall;
   auto done = game_done_ = std::make_shared<sdlfe::games::Done>();
@@ -4515,9 +4523,12 @@ void Launcher::finish_work() {
   if (kind == Work::kGameInstall) {  // games on demand: in use at once, or why not on the status line
     status_ = r.summary, status_good_ = r.ok || r.cancelled, screen_ = kMain;
     if (r.ok) start_catalog_fetch("an install or update");  // put in use once the work is done (catalog_waits_for)
-    if (r.ok && game_done_ && work_game_ == static_cast<int>(game_done_->game) && !count_to_.empty())  // an UPDATE, installed and checked
-      count_update("update", upgrades::update::game_info(game_done_->game).key, upgrades::update::game_version(count_from_),
-                   upgrades::update::game_version(count_to_), game_done_->github);
+    // An UPDATE or a DOWNLOAD, installed and checked (docs/launcher.md, Counts); a file's below, its game known then.
+    if (r.ok && game_done_ && work_game_ == static_cast<int>(game_done_->game) && !count_to_.empty() &&
+        (count_kind_ == "update" || count_kind_ == "install"))
+      count_update(count_kind_, upgrades::update::game_info(game_done_->game).key, upgrades::update::game_version(count_from_),
+                   upgrades::update::game_version(count_to_), game_done_->github ? "github" : "mirror");
+    const std::string counted = std::exchange(count_kind_, std::string());
     count_from_.clear(), count_to_.clear();
     if (std::exchange(asked_update_, false) && game_done_) {  // the game's own: its linked copy read again (version, card)
       resolve_game(static_cast<int>(game_done_->game), true);
@@ -4530,6 +4541,8 @@ void Launcher::finish_work() {
       const int g = static_cast<int>(game_done_->game);
       const bool first = !has_installed_[g] && work_game_ == g;  // a card's DOWNLOAD: not an UPDATE, not a file of the player's
       game_installed(*game_done_);
+      if (counted == "file")  // INSTALL FROM A FILE: the player downloaded it, so src=none; the version its record names
+        count_update("install", upgrades::update::game_info(game_done_->game).key, "", upgrades::update::game_version(tag_of(g)), "none");
       if (first && get_original(g)) return;  // its original files first; the queue after them
     }
     layout();
@@ -5080,10 +5093,21 @@ LauncherChoice Launcher::run() {
   start_self_check();  // the launcher's own update, quietly (2026-11-23)
   {  // the launcher's own update, counted here (the new one) once: the old one's note taken, whatever comes of it (2.1.0)
     SelfCount c;
-    if (sdlfe::take_update_note(o_.write_dir, &c.from, &c.to, &c.github)) {
-      if (c.to == sdlfe::own_version()) self_count_ = c;
+    bool github = false;
+    const bool noted = sdlfe::take_update_note(o_.write_dir, &c.from, &c.to, &github);
+    if (noted) {
+      c.src = github ? "github" : "mirror";
+      if (c.to == sdlfe::own_version()) self_count_.push_back(c);
       else std::printf("mw3: launcher: counts: an update note to %s, but this is %s: not sent\n", c.to.c_str(), sdlfe::own_version().c_str());
     }
+    // Its own install, or an update put in place by hand (docs/launcher.md, Counts), from its version record.
+    std::string last;
+    if (!own_setup())
+      switch (sdlfe::launcher_start(o_.write_dir, o_.launcher_seen, noted, sdlfe::own_version(), &last)) {
+        case sdlfe::LauncherStart::kInstall: self_count_.push_back({"install", "", sdlfe::own_version(), "none", "launcher"}); break;
+        case sdlfe::LauncherStart::kHand: self_count_.push_back({"update", last, sdlfe::own_version(), "none", "hand"}); break;
+        case sdlfe::LauncherStart::kNone: break;
+      }
   }
   {  // the catalog: a player's start fetches on a thread, the list on screen meanwhile (a check run fetched first, but
      // MW3_CATALOG_START=late leaves it to this, as a player's start)

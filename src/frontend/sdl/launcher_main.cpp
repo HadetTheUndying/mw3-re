@@ -162,6 +162,9 @@ int main(int argc, char** argv) {
   }
   while (o.write_dir.size() > 1 && o.write_dir.back() == '/') o.write_dir.pop_back();
   std::error_code ec;
+  // A launcher ran here before (the counts, docs/launcher.md): read before this start writes its log.
+  o.launcher_seen = o.write_dir.empty() || fs::exists(fs::path(o.write_dir) / "mw3launcher.log", ec) ||
+                    fs::exists(fs::path(o.write_dir) / sdlfe::kVersionRecord, ec);
   if (!o.write_dir.empty()) fs::create_directories(o.write_dir, ec);
   // Its own log beside the game's: mw3launcher.log (the game's is mw3.log).
   sdlfe::RunLog run_log;

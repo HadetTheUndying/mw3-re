@@ -47,6 +47,9 @@ struct LauncherOptions {
   // cfg_install is its own mw3.cfg's install= (2026-11-21: the player chooses in PM too).
   bool pm = false;  // Shift held at a plain start: the files in use offered again, PLAY goes on with them
   bool write_dir_fixed = false;  // --write-dir given: no moving the data folder
+  // The counts (docs/launcher.md, Counts): a launcher ran in write_dir before this start (its mw3launcher.log or its
+  // version record was there when the program began). False at a new install's first start, which counts it.
+  bool launcher_seen = true;
   // mw3launcher (docs/launcher.md, The two programs): MECHWARRIOR 3 starts
   // this program as a child, `game_bin <install> game_args... --ready-file F`,
   // the launcher hidden from the game's first frame until it exits.

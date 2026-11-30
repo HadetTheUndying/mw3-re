@@ -23,6 +23,8 @@ Rebuild, The Crescent Hawk's Inception and The Crescent Hawks' Revenge for you a
   started it.**
 - **Mac: the launcher no longer writes a test file into Applications/BattleTech** at every start.
 - **Older Windows 10: a folder or file name outside your system's language no longer stops the launcher.**
+- **The launcher counts installs as well as updates** (the game, the versions, nothing about you);
+  `"send_update_counts": false` in `launcher-settings.json` turns it off.
 
 `SHA256SUMS.sig` is the signature of `SHA256SUMS` (Ed25519, public key
 `4e2d26a76ab9f92876ca86aa915b9d61de1ed93b854610be07c70179136bfced`).

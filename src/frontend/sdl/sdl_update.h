@@ -140,12 +140,22 @@ enum class Ran { kEnded, kNotStarted, kTimedOut };
 std::string own_version();
 std::string user_agent();
 
-// Update counts (2.1.0, docs/launcher.md, Update counts): GitHub's download counts hold updates as well as new
+// Counts (2.1.0, docs/launcher.md, Counts): GitHub's download counts hold updates as well as new
 // installs, so each finished update is reported once, and new installs are GitHub's total less the updates fetched
 // from it. `base` the catalog's "counts" address; `kind` "update" (a game's) or "self" (the launcher's own, `game`
 // "launcher"); the versions as players read them; src "github" or "mirror" (where the package came from).
+// Installs too (docs/launcher.md, Counts): `kind` install|update|self, `via` who did it (launcher, or hand: a newer
+// launcher put in place by hand), `src` github|mirror (where the package came from) or none (nothing downloaded). An
+// install's from= is empty; any other empty value is "unknown".
 std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
-                      const std::string& to, bool github);
+                      const std::string& to, const std::string& via, const std::string& src);
+// The launcher's own install or hand update, from its version record in `dir` (kVersionRecord: the highest version
+// started here, never lowered), this one's written when higher. kInstall: no record, no launcher ran here before
+// (`seen` false) and no self-update note was taken (`noted`); kHand: an older version recorded and no note; `last` the
+// recorded one.
+constexpr const char* kVersionRecord = "launcher-version.txt";
+enum class LauncherStart { kNone, kInstall, kHand };
+LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, const std::string& version, std::string* last);
 // The request sent and its answer ignored: 3 s at most, no retry; a failure is one log line. Blocks: a thread's.
 void send_count(const std::string& url);
 // The launcher's own update reported by the new launcher, at its first start (on Windows the new Setup runs after this

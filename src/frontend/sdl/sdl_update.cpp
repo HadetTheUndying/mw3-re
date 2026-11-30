@@ -1020,10 +1020,32 @@ std::string query_part(const std::string& s) {
 }  // namespace
 
 std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
-                      const std::string& to, bool github) {
+                      const std::string& to, const std::string& via, const std::string& src) {
   return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
-         "&from=" + query_part(from.empty() ? "unknown" : from) + "&to=" + query_part(to) + "&launcher=" + query_part(own_version()) +
-         "&src=" + (github ? "github" : "mirror");
+         "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" +
+         query_part(own_version()) + "&via=" + query_part(via) + "&src=" + query_part(src);
+}
+
+LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, const std::string& version, std::string* last) {
+  last->clear();
+  if (dir.empty() || version.empty()) return LauncherStart::kNone;
+  const fs::path p = fs::path(dir) / kVersionRecord;
+  {
+    std::ifstream f(p, std::ios::binary);
+    for (std::string line; std::getline(f, line);) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.rfind("version=", 0) == 0) *last = line.substr(8);
+    }
+  }
+  LauncherStart c = LauncherStart::kNone;
+  if (noted) c = LauncherStart::kNone;  // the self-update's own count
+  else if (last->empty()) c = seen ? LauncherStart::kNone : LauncherStart::kInstall;  // seen: a launcher before the record
+  else if (upgrades::update::compare_game(*last, version) < 0) c = LauncherStart::kHand;
+  if (last->empty() || upgrades::update::compare_game(*last, version) < 0) {  // the highest kept: an older launcher started in turn records nothing
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << "# The highest launcher version started here (docs/launcher.md, Counts)\nversion=" << version << "\n";
+  }
+  return c;
 }
 
 void send_count(const std::string& url) {
@@ -1035,7 +1057,7 @@ void send_count(const std::string& url) {
 void write_update_note(const std::string& dir, const std::string& from, const std::string& to, bool github) {
   if (dir.empty()) return;
   std::ofstream f(fs::path(dir) / kUpdateNote, std::ios::binary | std::ios::trunc);
-  f << "# The launcher's own update, reported once by the new launcher (docs/launcher.md, Update counts)\nfrom=" << from << "\nto=" << to
+  f << "# The launcher's own update, reported once by the new launcher (docs/launcher.md, Counts)\nfrom=" << from << "\nto=" << to
     << "\nsrc=" << (github ? "github" : "mirror") << "\n";
 }
 
