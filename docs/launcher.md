@@ -616,7 +616,9 @@ run, nor while `MW3_LAUNCHER_GAME_INSTALL`'s press waits on the games check or i
 mirror download outlasted 300 frames and ended mid-update). A check that reads a start check's answer also sets
 `MW3_LAUNCHER_FRAMES_HOLD=checks`: then the launcher's own check, the games check and work they started hold the end
 too. Without it a stalled check is quit on, which `sdl_program_launcher_quits_without_waiting_on_the_network` needs.
-mech3-re's launcher reads the same variable.
+A check that reads a started game's end sets `MW3_LAUNCHER_FRAMES_HOLD=running`: then a game the launcher started holds
+the end until it exits (2026-11-30: under load a game outlived 240 frames and its exit went unlogged). Both join with a
+comma (`checks,running`). mech3-re's launcher reads the same variable.
 
 What an entry does:
 

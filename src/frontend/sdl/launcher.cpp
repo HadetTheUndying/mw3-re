@@ -5425,8 +5425,15 @@ LauncherChoice Launcher::run() {
     // MW3_LAUNCHER_FRAMES_HOLD=checks (checks that read a check's answer; mech3-re's launcher reads it alike): also not
     // while the start checks run (the launcher's own, the games') or work they started. Off, a stalled check is quit on.
     const bool pressing = SDL_getenv("MW3_LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && games_check_) || work_ || job_);
+    // MW3_LAUNCHER_FRAMES_HOLD=running (checks that read a started game's end, 2026-11-30): also not while a game it
+    // started runs; under load one outlived the frames and its end went unlogged. A comma joins the two ("checks,running").
     const char* hold = SDL_getenv("MW3_LAUNCHER_FRAMES_HOLD");
-    const bool holding = hold && std::strcmp(hold, "checks") == 0 && (self_check_ || games_check_ || work_ || job_);
+    const auto holds = [hold](const char* what) {
+      if (!hold) return false;
+      const std::string h = std::string(",") + hold + ",";
+      return h.find(std::string(",") + what + ",") != std::string::npos;
+    };
+    const bool holding = (holds("checks") && (self_check_ || games_check_ || work_ || job_)) || (holds("running") && any_running());
     if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !pressing && !holding) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
     // macOS does not hold a present back for a window not on screen (behind a fullscreen game), and at some 950 frames a

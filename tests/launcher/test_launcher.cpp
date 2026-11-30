@@ -1664,14 +1664,14 @@ TEST(sdl_program_launcher_keeps_an_installed_games_entry) {
     std::ofstream sh(dir + "/games/btech/btech");
     sh << "#!/bin/sh\nif [ \"$1\" = --status ]; then echo '{\"kit\": 1, \"game\": \"btech\", \"version\": \"0.1.0\", \"files\": {\"state\": "
           "\"ready\", \"where\": \"/games/btech\"}, \"first_run\": {\"pending\": []}, \"needs\": []}'; exit 0; fi\n"
-       << ": > \"" << dir << "/btech-ran\"\nexit 0\n";
+       << "sleep 6\n: > \"" << dir << "/btech-ran\"\nexit 0\n";  // outlives the 240 frames (4 s): FRAMES_HOLD=running waits
   }
   fs::permissions(dir + "/games/btech/btech", fs::perms::owner_all, ec);
   auto run = [&](const char* name, const char* catalog, const std::string& nav) {
     const std::vector<std::pair<std::string, std::string>> env{
         {"MW3_GAMES_API", "file://" + dir + "/api/{repo}.json"}, {"MW3_GAMES_DIR", dir + "/games"}, {"MW3_CATALOG_URL", "file://" + dir + "/" + catalog},
         {"MW3_LAUNCHER_FRAMES", "240"}, {"MW3_LAUNCHER_NAV", nav}, {"MW3_NO_IMPORT", "1"}, {"MW3_PM_BIN", ""}, {"MW3_MW1_BIN", ""},
-        {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}};
+        {"MW3_MW1R_BIN", ""}, {"MW3_CHI_BIN", ""}, {"MW3_CHIRM_BIN", ""}, {"MW3_LAUNCHER_FRAMES_HOLD", "running"}};  // the game's end read: not quit before it
     for (const auto& [k, v] : env) setenv(k.c_str(), v.c_str(), 1);
     const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--window", "640x480", "--nosound", "--hidden"}, dir + "/" + name + ".log");
     for (const auto& [k, v] : env) unsetenv(k.c_str());
