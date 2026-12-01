@@ -5064,6 +5064,44 @@ TEST(sdl_program_launcher_moves_its_copies_into_the_game_folder) {
 // UNINSTALL takes the launcher's program and nothing the player put there (2026-11-28): in the game's folder L its
 // record, program and file list go, while what the game wrote beside it, music rips and the game files stay (and L
 // with them; a bare L goes, marks and all). An older launcher's games/<key> with a rip in its music/ keeps that folder.
+#if !defined(_WIN32)
+// A removed copy (L/.rebuild-gone) that can't all go at once (on Windows a running program can't be deleted,
+// 2026-11-30; here a folder that refuses its deletes) keeps its staging mark, and the next mend (each start, install
+// and uninstall) finishes it. One an older launcher left without its mark goes by its name in a folder marked as the
+// game's; an unmarked folder's is never touched.
+TEST(sdl_games_mend_finishes_a_removal_stopped_part_way) {
+  namespace fs = std::filesystem;
+  using upgrades::update::Game;
+  std::error_code ec;
+  const fs::path base = fs::path(MW3_TEST_TMP) / "mend_gone", L = base / "L", U = base / "U";
+  fs::remove_all(base, ec);
+  fs::create_directories(L, ec), fs::create_directories(U, ec);
+  std::string error;
+  EXPECT(sdlfe::games::claim_game_folder(L.string(), Game::kMw3, &error));
+  auto put = [](const fs::path& f) {
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    std::ofstream(f, std::ios::binary) << "x";
+  };
+  const fs::path gone = L / ".rebuild-gone", held = gone / "held";
+  put(gone / ".rebuild-staging"), put(gone / "mw3"), put(gone / "lib" / "a.so"), put(held / "SDL3.dll");
+  fs::permissions(held, fs::perms::owner_read | fs::perms::owner_exec, ec);  // its file can't be deleted
+  sdlfe::games::mend(L.string(), Game::kMw3);
+  const bool part = fs::exists(gone / ".rebuild-staging") && fs::exists(held / "SDL3.dll") && !fs::exists(gone / "mw3") && !fs::exists(gone / "lib");
+  std::printf("  stopped part way: %s\n", part ? "the rest gone, the mark kept" : "not as expected");
+  EXPECT(part);
+  fs::permissions(held, fs::perms::owner_all, ec);  // the program closed
+  sdlfe::games::mend(L.string(), Game::kMw3);
+  EXPECT(!fs::exists(gone) && fs::exists(L));
+  // An older launcher's leftover, its mark taken first: by its name, in the game's marked folder only.
+  put(gone / "mw3.exe"), put(U / ".rebuild-gone" / "mw3.exe");
+  sdlfe::games::mend(L.string(), Game::kMw3);
+  sdlfe::games::mend(U.string(), Game::kMw3);
+  EXPECT(!fs::exists(gone) && fs::exists(U / ".rebuild-gone" / "mw3.exe"));
+  if (!check::failures) fs::remove_all(base, ec);
+}
+#endif
+
 TEST(sdl_games_uninstall_keeps_the_players_files) {
   namespace fs = std::filesystem;
   using upgrades::update::Game;

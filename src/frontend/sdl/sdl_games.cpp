@@ -448,8 +448,28 @@ std::vector<fs::path> copy_entries(const fs::path& dir, u::Game g) {
   return out;
 }
 
+// A folder of ours (its staging mark in it) removed entry by entry, the mark last: a removal that stops part way (on
+// Windows a running program can't be deleted, 2026-11-30) keeps the mark, so the next mend tries again. True: all gone.
+bool remove_marked(const fs::path& d) {
+  std::error_code ec;
+  std::vector<fs::path> entries;
+  for (const auto& e : fs::directory_iterator(d, ec))
+    if (e.path().filename() != fs::path(kStagingMark)) entries.push_back(e.path());
+  bool all = true;
+  for (const fs::path& e : entries) {
+    std::error_code one;
+    fs::remove_all(e, one);
+    all = all && !fs::exists(fs::symlink_status(e, one));
+  }
+  if (!all) return false;
+  fs::remove(d / kStagingMark, ec);
+  return fs::remove(d, ec) || !fs::exists(d, ec);
+}
+
 // A swap a crash stopped, mended: with the record back in L the new copy is whole and the aside goes; without it, the
-// new entries come out and the old ones go back. A part left over is ours (its staging mark) and goes.
+// new entries come out and the old ones go back. A part left over is ours (its staging mark) and goes. A removed copy
+// (.rebuild-gone) goes by its mark, or by its name alone in a folder marked as this game's (an older launcher's
+// removal could take the mark first and leave the rest).
 void mend_folder(const fs::path& dir, u::Game g) {
   std::error_code ec;
   const fs::path aside = dir / kAside, part = dir / kPart;
@@ -459,10 +479,14 @@ void mend_folder(const fs::path& dir, u::Game g) {
       for (const fs::path& n : copy_entries(aside, g)) fs::rename(aside / n, dir / n, ec);
       std::printf("mw3: launcher: games: %s: a stopped swap in %s put back as it was\n", u::game_info(g).key, dir.string().c_str());
     }
-    fs::remove_all(aside, ec);
+    remove_marked(aside);
   }
-  if (fs::is_regular_file(part / kStagingMark, ec)) fs::remove_all(part, ec);
-  if (fs::is_regular_file(dir / kGone / kStagingMark, ec)) fs::remove_all(dir / kGone, ec);
+  if (fs::is_regular_file(part / kStagingMark, ec)) remove_marked(part);
+  if (fs::is_regular_file(dir / kGone / kStagingMark, ec)) {
+    if (!remove_marked(dir / kGone)) std::printf("mw3: launcher: games: %s: %s could not all go yet (a program of it still running?)\n", u::game_info(g).key, (dir / kGone).string().c_str());
+  } else if (fs::is_directory(fs::symlink_status(dir / kGone, ec)) && marked_for(dir, g)) {
+    fs::remove_all(dir / kGone, ec);
+  }
 }
 
 // An older launcher's copy in L/<key> (a 2.x INSTALL TO) put aside in L (.rebuild-older) before the new copy comes in:
@@ -527,7 +551,7 @@ bool put_in_folder(const fs::path& dir, u::Game g, std::string* error) {
   }
   fs::remove_all(part, ec);
   fs::rename(aside, dir / kGone, ec);  // the new copy whole (its record in): the old one never put back
-  fs::remove_all(ec ? aside : dir / kGone, ec);
+  remove_marked(ec ? aside : dir / kGone);
   return true;
 }
 
@@ -1601,7 +1625,7 @@ bool uninstall(const std::string& root, u::Game g, std::string* error) {
       if (ec) return *error = "it could not be removed (" + ec.message() + "): close the game and try again", false;
     }
     fs::rename(aside, L / kGone, ec);  // whole: a removal stopped from here on is never put back
-    fs::remove_all(ec ? aside : L / kGone, ec);
+    remove_marked(ec ? aside : L / kGone);
     drop_folder_if_bare(root);
     return true;
   }

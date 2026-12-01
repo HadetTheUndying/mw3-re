@@ -1861,8 +1861,12 @@ program files are replaced.
    on from what it already loaded; its next start is the new version. Checked on 2026-11-30: on the Mac in the test
    (the old copy's aside removed), and on Windows by hand with MW3 1.8.x running (every entry of its folder, the
    running mw3.exe, its loaded DLLs and assets/ included, could be moved aside and back while it ran). On Windows the
-   running program can't be deleted, so part of the old copy's `.rebuild-gone` can stay behind; `mend_folder` (the
-   next install's) removes it only while its staging mark is still in it, and the removal may already have taken that.
+   running program can't be deleted, so part of the old copy's `.rebuild-gone` can stay behind. Since 2.4.0 a removed
+   copy (and an aside) goes entry by entry with its staging mark last (`remove_marked`), so what stays keeps the mark
+   and `mend_folder` finishes it at the next start, install or uninstall; one an older launcher left without its mark
+   goes by its name in a folder marked as the game's, never in another. Test:
+   `sdl_games_mend_finishes_a_removal_stopped_part_way` (a folder that refuses its deletes stands in for the running
+   program).
    The log: "update all: <name> <to>" per row at the box, "pressed UPDATE ALL (N)", "update all: <name> <to>: at
    work / done / failed: <why>", "update all: ended: <each row's words>". The start's self-check still logs "UPDATE
    AVAILABLE <v> (in UPDATE ALL, bottom left)" (the Setup cases read it). `--launcher-screen updatebox` draws the box.
