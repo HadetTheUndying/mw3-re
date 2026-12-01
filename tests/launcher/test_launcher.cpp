@@ -16,6 +16,7 @@
 #include <chrono>
 #include <csignal>
 #include <thread>
+#include <memory>
 #include <mutex>
 #include <atomic>
 #if !defined(_WIN32)
@@ -3276,6 +3277,47 @@ TEST(sdl_update_portable_waits_out_a_held_file) {
              !fs::exists(c / "README.txt.update-old", ec) && !fs::exists(c / ".launcher-update", ec) && secs > 8 && secs < 15);
   }
   fs::remove_all(dir, ec);
+}
+
+// A program the launcher starts while it writes a file (2026-12-01, BT-37: a status query started while the portable
+// update wrote a staged file held it, and its rename failed) holds none of it: once the launcher closes the file, it
+// can be renamed while the program still runs; the program's pipe still reaches the launcher. std::ofstream's handle
+// is inheritable, and SDL alone hands a child every inheritable handle: then the rename fails.
+TEST(sdl_update_child_holds_none_of_the_launchers_files) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::path(MW3_TEST_TMP) / "update_child_no_inherit";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  const fs::path file = dir / "SDL3.dll.new", renamed = dir / "SDL3.dll";
+  auto out = std::make_unique<std::ofstream>(file, std::ios::binary);
+  *out << "staged";
+  out->flush();
+  const char* args[] = {"C:\\Windows\\System32\\cmd.exe", "/d", "/c", "echo started& ping -n 6 127.0.0.1 >nul", nullptr};
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+  SDL_Process* p = sdlfe::create_process(props);
+  SDL_DestroyProperties(props);
+  EXPECT(p != nullptr);
+  if (!p) return;
+  std::string said;
+  char buf[64];
+  for (int i = 0; i < 500 && said.find("started") == std::string::npos; ++i) {
+    const size_t n = SDL_ReadIO(SDL_GetProcessOutput(p), buf, sizeof buf);
+    if (n) said.append(buf, n);
+    else SDL_Delay(10);
+  }
+  out.reset();  // the launcher's own handle closed
+  int code = -1;
+  const bool running = !SDL_WaitProcess(p, false, &code);
+  fs::rename(file, renamed, ec);
+  EXPECT(said.find("started") != std::string::npos && running);
+  EXPECT(!ec);
+  if (ec) std::printf("  rename while the program runs: %s\n", ec.message().c_str());
+  SDL_KillProcess(p, true);
+  SDL_WaitProcess(p, true, &code);
+  SDL_DestroyProcess(p);
 }
 #endif
 

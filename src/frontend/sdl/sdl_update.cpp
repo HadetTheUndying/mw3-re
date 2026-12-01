@@ -5,6 +5,7 @@
 #include "rekit/hash.h"
 #include "rekit/sign.h"
 #include "rekit/portable.h"
+#include "rekit/sdl/child.h"
 #include "upgrades/update/sources.h"
 
 #if defined(__APPLE__)
@@ -94,7 +95,7 @@ SDL_Process* create_process(SDL_PropertiesID props) {
     SDL_Process* p = nullptr;
     {
       std::lock_guard<std::mutex> one(g_starting);
-      p = SDL_CreateProcessWithProperties(props);
+      p = rekit::sdl::create_process(props);  // on Windows the child inherits none of the launcher's files
     }
 #if defined(_WIN32)
     return p;

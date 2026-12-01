@@ -1462,6 +1462,14 @@ not the error `posix_spawnp` returns, and its scan leaves `errno` at EBADF (each
 alone prove nothing. The reproduction does: the failures come only with starts at once, and stop with the lock and
 the retry.
 
+On Windows (2026-12-01) SDL starts every child with `bInheritHandles=TRUE` and no handle list, so the child got a
+copy of every inheritable handle the launcher had open, and files opened the C runtime's way (`fopen`,
+`std::ofstream`) are inheritable. A child started while the portable self-update wrote a staged file held that file
+for its whole life, and the rename failed "used by another process" (a release gate, 12-01). `create_process` now
+starts through the kit's `rekit::sdl::create_process`, which first clears the inherit flag on every handle the
+launcher holds; SDL makes the child's own pipes inside the start, so the child gets those and nothing else. Kit test:
+`sdl_child_holds_none_of_the_programs_files`; the launcher's `sdl_update_child_holds_none_of_the_launchers_files`.
+
 ## The two programs (2026-11-01, the launcher split; games-layout.md)
 
 `mw3launcher --version` prints the build's version on one line and ends with 0, as `mw3 --version` does, before
