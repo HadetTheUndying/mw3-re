@@ -28,5 +28,7 @@ A portable launcher on Windows, and UPDATE ALL lets you pick what to update.
   can't delete a program while it runs, so removing the old copy could stop part way and leave a `.rebuild-gone`
   folder in the game's folder. The launcher now finishes it at its next start, install or uninstall, including ones
   an older launcher left.
+- **Updates of zip and portable copies on Windows wait out a file the antivirus holds for a moment,** instead of
+  giving up.
 
 Released with MechWarrior 3 1.9.0, Pirate's Moon 1.5.0 and MechWarrior 1 Remake 1.3.0, each its own update.
