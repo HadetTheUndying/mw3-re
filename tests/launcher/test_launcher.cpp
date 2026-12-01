@@ -4643,7 +4643,8 @@ TEST(sdl_program_launcher_counts_updates) {
 // (its PLAY pressed first: its row can't be ticked). A failure doesn't stop the rest; each update is counted as its own
 // UPDATE would be (one request, via=launcher); after a failure the launcher waits for UPDATE LAUNCHER (its download
 // then fails here: file:///nowhere). With nothing failed it goes straight on, last. A game unticked is left; CANCEL
-// stops the one at work and the rest with it.
+// stops the one at work and the rest with it. A game the player started outside the launcher is one it can't see: its
+// row is ticked and its update goes in under it (here; Windows: docs/launcher.md, Update all), the game running on.
 TEST(sdl_program_launcher_updates_all) {
   namespace fs = std::filesystem;
   std::error_code ec;
@@ -4698,12 +4699,14 @@ TEST(sdl_program_launcher_updates_all) {
     bool go_launcher;    // the end's UPDATE LAUNCHER pressed
     const char* untick;  // MW3_LAUNCHER_UPDATE_UNTICK ("" none)
     bool cancel;         // B served slowly, CANCEL while it comes
+    bool outside;        // C started by the player, not the launcher, before UPDATE ALL
   };
   const Case cases[] = {
-      {"fail", true, false, "", false},
-      {"launcher_go", true, true, "", false},
-      {"no_fail", false, false, "bta", false},
-      {"cancel", false, false, "", true},
+      {"fail", true, false, "", false, false},
+      {"launcher_go", true, true, "", false, false},
+      {"no_fail", false, false, "bta", false, false},
+      {"cancel", false, false, "", true, false},
+      {"outside", false, false, "", false, true},
   };
   for (const Case& c : cases) {
     const std::string dir = base + "/" + c.name;
@@ -4789,6 +4792,13 @@ TEST(sdl_program_launcher_updates_all) {
     if (c.go_launcher) env.push_back({"MW3_LAUNCHER_UPDATE_LAUNCHER", "1"});
     if (*c.untick) env.push_back({"MW3_LAUNCHER_UPDATE_UNTICK", c.untick});
     if (c.cancel) env.push_back({"MW3_LAUNCHER_CANCEL_AT", "game:btb"});
+    pid_t outside = -1;  // C as the player started it: its own program, run from its folder
+    if (c.outside) {
+      const std::string prog = dir + "/games/btc/btc";
+      char* argv[] = {const_cast<char*>(prog.c_str()), nullptr};
+      EXPECT(posix_spawn(&outside, prog.c_str(), nullptr, nullptr, argv, environ) == 0);
+      env.push_back({"MW3_LAUNCHER_UPDATE_WHEN", dir + "/btc-started"});
+    }
     const char* tmp_was = std::getenv("TMPDIR");
     const std::string tmp_keep = tmp_was ? tmp_was : "";
     size_t before;
@@ -4800,14 +4810,18 @@ TEST(sdl_program_launcher_updates_all) {
     const pid_t pid = spawn_launcher({"--write-dir", dir + "/wd", "--window", "640x480", "--nosound", "--hidden"}, dir + "/launcher.log");
     for (const auto& [k, v] : env) unsetenv(k.c_str());
     if (tmp_was) setenv("TMPDIR", tmp_keep.c_str(), 1);
+    bool outside_ran_on = false;  // the player's C still running when the run ended
     std::thread ender([&] {  // C stopped once the run has ended (or after a minute): FRAMES_HOLD=running then lets it go
       for (int i = 0; i < 1200 && !has(read(dir + "/launcher.log"), c.go_launcher ? "BattleTech launcher 98.1.0: failed" : "update all: ended: "); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      outside_ran_on = outside > 0 && ::kill(outside, 0) == 0 && ::waitpid(outside, nullptr, WNOHANG) == 0;
       std::ofstream(dir + "/stop") << "x";
     });
     int status = 0;
     EXPECT(waited(pid, &status) && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     ender.join();
+    int outside_status = -1;
+    if (outside > 0) EXPECT(waited(outside, &outside_status) && WIFEXITED(outside_status) && WEXITSTATUS(outside_status) == 0);
     stop = true;
     if (feeder.joinable()) feeder.join();
     stop = false;
@@ -4850,6 +4864,17 @@ TEST(sdl_program_launcher_updates_all) {
       EXPECT(at(log, "games: btc now btc-v0.2.0 at ") < at(log, "update all: BattleTech launcher 98.1.0: at work") && !has(log, "games: bta now"));
       EXPECT(has(ended, "BattleTech launcher 98.1.0: failed: ") && !has(log, "UPDATE LAUNCHER"));
       EXPECT(mine.size() == 2);
+    } else if (c.outside) {  // C running, started by the player: ticked like the rest, updated under it, still running after
+      EXPECT(has(log, ", UPDATE ALL (4), QUIT, [x] Game A, [x] Game B, [x] Game C, [x] BattleTech launcher, UPDATE ALL, CANCEL\n"));
+      EXPECT(ended.rfind(a_fail, 0) == 0 && has(ended, "; Game B 0.2.0: done; Game C 0.2.0: done; BattleTech launcher 98.1.0: not yet: it restarts"));
+      EXPECT(has(log, "games: btc now btc-v0.2.0 at ") && mine.size() == 2 && outside_ran_on);
+      const std::string now_c = "games: btc now btc-v0.2.0 at ";
+      const size_t at_c = log.find(now_c);
+      const std::string c_dir = at_c == std::string::npos ? std::string() : log.substr(at_c + now_c.size(), log.find('\n', at_c) - at_c - now_c.size());
+      bool left = false;  // the old copy's aside gone, not left beside the new one
+      for (const auto& e : fs::directory_iterator(fs::path(c_dir).parent_path(), ec)) left = left || e.path().filename().string().rfind(".rebuild-", 0) == 0;
+      std::printf("    C's folder %s: %s\n", fs::path(c_dir).parent_path().string().c_str(), left ? "an aside left" : "clean");
+      EXPECT(!c_dir.empty() && !left && has(read(c_dir), "\n# "));  // the new program in place
     } else {  // CANCEL during B: B and everything after it canceled, nothing counted
       EXPECT(has(log, "CANCEL pressed during game:btb") && ended.rfind(a_fail, 0) == 0);
       EXPECT(has(ended, "; Game B 0.2.0: skipped: canceled; Game C 0.2.0: skipped: canceled; BattleTech launcher 98.1.0: skipped: canceled"));

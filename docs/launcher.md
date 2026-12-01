@@ -1848,12 +1848,21 @@ program files are replaced.
    while the box is up. Each card keeps its split PLAY | UPDATE.
    Pressed, the box becomes UPDATING: one bar for them all (one `job::Job`, "Updates"; the launcher alone keeps its
    own job), each row waiting, downloading N%, done, skipped (left unticked: "left for now"; started meanwhile:
-   "it's running"; already current: "it's up to date already") or failed, with the job's own words
+   "it's running", a guard: while the box is up every button beneath is off and nothing else starts a game, so no
+   run of the launcher's begins after the press; already current: "it's up to date already") or failed, with the job's own words
    ("failed: the download arrived damaged, so nothing was installed. Try again"). A failure doesn't stop the rest.
    Each game is installed as its own UPDATE would be, and counted the same way (one request each, `via=launcher`).
    The launcher goes last and restarts; after a failure it waits instead: UPDATES, the rows, "One didn't update, so
    the launcher waits for you: it restarts.", UPDATE LAUNCHER and CLOSE. CANCEL stops the one at work and skips the
    rest ("canceled"). CLOSE leaves "Updated: ... Not updated: ..." on the status line.
+   A game the player started outside the launcher (its own shortcut, the program directly) is one the launcher can't
+   see: `running()` knows only its own runs, and a game leaves no mark that it runs. Its row is ticked like the rest
+   and its update goes in under it: the swap moves the old copy's entries aside and the new ones in, and the game runs
+   on from what it already loaded; its next start is the new version. Checked on 2026-11-30: on the Mac in the test
+   (the old copy's aside removed), and on Windows by hand with MW3 1.8.x running (every entry of its folder, the
+   running mw3.exe, its loaded DLLs and assets/ included, could be moved aside and back while it ran). On Windows the
+   running program can't be deleted, so part of the old copy's `.rebuild-gone` can stay behind; `mend_folder` (the
+   next install's) removes it only while its staging mark is still in it, and the removal may already have taken that.
    The log: "update all: <name> <to>" per row at the box, "pressed UPDATE ALL (N)", "update all: <name> <to>: at
    work / done / failed: <why>", "update all: ended: <each row's words>". The start's self-check still logs "UPDATE
    AVAILABLE <v> (in UPDATE ALL, bottom left)" (the Setup cases read it). `--launcher-screen updatebox` draws the box.
@@ -1862,7 +1871,8 @@ program files are replaced.
    set, with `MW3_LAUNCHER_UPDATE_UNTICK=<key>` unticked first; `MW3_LAUNCHER_UPDATE_LAUNCHER` presses the end's
    UPDATE LAUNCHER. Tests: `sdl_program_launcher_updates_all` (three stand-in games and a newer launcher: a failed
    check, an update counted once, a running game skipped, the launcher waiting and then pressed; none failed, one
-   unticked: the launcher straight on; CANCEL during a slow download), `sdl_program_launcher_update_box_lists_flush_left`
+   unticked: the launcher straight on; CANCEL during a slow download; a game started outside the launcher, updated
+   under it), `sdl_program_launcher_update_box_lists_flush_left`
    (the rows read from a shot), `sdl_program_launcher_checks_for_updates`.
 2. **The notes and the question**: an UPDATE screen with the release's notes
    (its body, wrapped and paged, the markdown's `#` and `-` shown plainly),
