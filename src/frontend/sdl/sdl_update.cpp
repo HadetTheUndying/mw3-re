@@ -32,6 +32,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <thread>
 #include <cstring>
 #include <vector>
 
@@ -711,6 +712,33 @@ const upgrades::update::Asset* self_asset(const upgrades::update::Release& r) {
   return portable_copy() ? u::portable_zip(r) : u::platform_asset(r, u::this_platform());
 }
 
+namespace {
+// A file Windows holds for a moment: a scanner reading what was just unzipped (2026-12-01, release gate case 19:
+// "being used by another process"). Sharing or lock violation, or access denied; nothing elsewhere.
+bool held_for_now(const std::error_code& ec) {
+#if defined(_WIN32)
+  if (ec.category() == std::system_category()) return ec.value() == ERROR_ACCESS_DENIED || ec.value() == ERROR_SHARING_VIOLATION || ec.value() == ERROR_LOCK_VIOLATION;
+  return ec == std::errc::permission_denied || ec == std::errc::device_or_resource_busy;
+#else
+  (void)ec;
+  return false;
+#endif
+}
+// fs::rename, tried again while the file is held: waits of 0.1, 0.25, 0.5 s, then 1 s, about 10 s in all, each one
+// logged (a slow scanner shows in the launcher's log). Anything else fails at once, as before.
+void rename_waiting(const fs::path& from, const fs::path& to, std::error_code& ec) {
+  static constexpr int kWaitMs[] = {100, 250, 500, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
+  for (size_t i = 0;; ++i) {
+    fs::rename(from, to, ec);
+    if (!ec || !held_for_now(ec) || i == std::size(kWaitMs)) return;
+    std::printf("mw3: launcher: update: %s is held (%s): try %zu failed, waiting %d ms\n", from.filename().u8string().c_str(),
+                ec.message().c_str(), i + 1, kWaitMs[i]);
+    std::fflush(stdout);
+    std::this_thread::sleep_for(std::chrono::milliseconds(kWaitMs[i]));
+  }
+}
+}  // namespace
+
 Installed install_portable(const std::string& zip, const std::string& dir) {
   Installed in;
   std::error_code ec;
@@ -746,8 +774,8 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
   auto undo = [&](const std::string& why) {
     for (auto s = done.rbegin(); s != done.rend(); ++s) {
       std::error_code e;
-      fs::rename(s->target, staged / s->target.lexically_relative(base), e);
-      if (s->had) fs::rename(s->aside, s->target, e);
+      rename_waiting(s->target, staged / s->target.lexically_relative(base), e);
+      if (s->had) rename_waiting(s->aside, s->target, e);
     }
     games::clear_staged(staged.string());
     std::printf("mw3: launcher: update: undone: %s\n", why.c_str());
@@ -765,15 +793,15 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
         if (!fs::exists(fs::symlink_status(s.aside, ec))) break;
         s.aside = s.target, s.aside += kAside + std::to_string(n);
       }
-      fs::rename(s.target, s.aside, ec);
+      rename_waiting(s.target, s.aside, ec);
       if (ec) return undo(rel.u8string() + " could not be moved aside: " + ec.message());
     } else {
       fs::create_directories(s.target.parent_path(), ec);
     }
-    fs::rename(staged / rel, s.target, ec);
+    rename_waiting(staged / rel, s.target, ec);
     if (ec) {
       std::error_code e;
-      if (s.had) fs::rename(s.aside, s.target, e);
+      if (s.had) rename_waiting(s.aside, s.target, e);
       return undo(rel.u8string() + " could not be put in place: " + ec.message());
     }
     done.push_back(s);

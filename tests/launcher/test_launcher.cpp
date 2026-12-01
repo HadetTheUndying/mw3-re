@@ -3221,6 +3221,64 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
   if (!check::failures) fs::remove_all(dir, ec);
 }
 
+#if defined(_WIN32)
+// A file of the copy held for a moment while the portable update replaces it (2026-12-01, release gate case 19: a
+// scanner reading what was just written): waited out, each try logged; held past about 10 s, everything undone and the
+// copy as it was. A handle without FILE_SHARE_DELETE keeps the file from being renamed, as the scanner's did.
+TEST(sdl_update_portable_waits_out_a_held_file) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::path(MW3_TEST_TMP) / "update_portable_held";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  auto read = [](const fs::path& f) {
+    std::ifstream in(f, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  const std::string zip = (dir / "BattleTech-Launcher-9.0.0-win64.zip").string();
+  archive* a = archive_write_new();
+  archive_write_set_format_zip(a);
+  archive_write_open_filename(a, zip.c_str());
+  for (const auto& [path, bytes] : std::vector<std::pair<std::string, std::string>>{
+           {"BattleTech/mw3launcher.exe", "new launcher"}, {"BattleTech/SDL3.dll", "new SDL3.dll"}, {"BattleTech/README.txt", "new readme"}}) {
+    archive_entry* e = archive_entry_new();
+    archive_entry_set_pathname(e, path.c_str());
+    archive_entry_set_size(e, static_cast<la_int64_t>(bytes.size()));
+    archive_entry_set_filetype(e, AE_IFREG);
+    archive_entry_set_perm(e, 0644);
+    archive_write_header(a, e);
+    archive_write_data(a, bytes.data(), bytes.size());
+    archive_entry_free(e);
+  }
+  archive_write_close(a);
+  archive_write_free(a);
+  for (const auto& [hold_ms, goes_in] : {std::pair<int, bool>{3000, true}, {20000, false}}) {
+    const fs::path c = dir / (goes_in ? "short" : "long");
+    fs::create_directories(c, ec);
+    for (const char* f : {"mw3launcher.exe", "SDL3.dll", "README.txt"}) std::ofstream(c / f) << "old " << f;
+    HANDLE held = CreateFileW((c / "SDL3.dll").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    EXPECT(held != INVALID_HANDLE_VALUE);
+    std::thread let_go([held, ms = hold_ms] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+      CloseHandle(held);
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    const sdlfe::Installed in = sdlfe::install_portable(zip, c.string());
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    let_go.join();
+    std::printf("portable, SDL3.dll held %d ms: %.1f s, %s\n", hold_ms, secs, in.words.c_str());
+    if (goes_in)
+      EXPECT(in.ok && read(c / "SDL3.dll") == "new SDL3.dll" && read(c / "mw3launcher.exe") == "new launcher" && secs >= 2.5 && secs < 8);
+    else
+      EXPECT(!in.ok && in.words.find("this copy is as it was") != std::string::npos && read(c / "SDL3.dll") == "old SDL3.dll" &&
+             read(c / "README.txt") == "old README.txt" && read(c / "mw3launcher.exe") == "old mw3launcher.exe" &&
+             !fs::exists(c / "README.txt.update-old", ec) && !fs::exists(c / ".launcher-update", ec) && secs > 8 && secs < 15);
+  }
+  fs::remove_all(dir, ec);
+}
+#endif
+
 TEST(sdl_update_fetch_by_curl) {
   namespace fs = std::filesystem;
   std::error_code ec;
