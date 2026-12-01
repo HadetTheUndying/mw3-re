@@ -35,6 +35,7 @@ call tools\windows\package.cmd || (popd & exit /b 1)
 popd
 copy /y "%DIR%\build-win\dist\BattleTech-Launcher-Setup-*.exe" "%OUT%\" >nul || exit /b 1
 copy /y "%DIR%\build-win\dist\BattleTech-Launcher-*-win64.zip" "%OUT%\" >nul || exit /b 1
+copy /y "%DIR%\build-win\dist\BattleTech-Launcher-*-win64-portable.zip" "%OUT%\" >nul || exit /b 1
 rem MW3-Rebuild-* byte copies of the same files, the names 2.2.0 and older (and MW3 alone 1.8.x's launcher) take
 rem (tools\package\old_names.txt; DEPLOY.md, What a player downloads); checked once SHA256SUMS lists them.
 python -I tools\package\old_names.py "%OUT%" || exit /b 1

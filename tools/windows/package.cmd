@@ -40,6 +40,7 @@ rem The zip's top folder is BattleTech, the installer's folder name, so a portab
 set DIST=build-win\dist\%NAME%\BattleTech
 if exist "build-win\dist\%NAME%" rmdir /s /q "build-win\dist\%NAME%"
 if exist "build-win\dist\%NAME%.zip" del "build-win\dist\%NAME%.zip"
+if exist "build-win\dist\%NAME%-portable.zip" del "build-win\dist\%NAME%-portable.zip"
 mkdir "%DIST%\licenses" || exit /b 1
 
 rem The launcher and the DLLs its build copied beside it.
@@ -96,6 +97,13 @@ rem or folder name outside the system's code page is read wrong.
 python -I tools\package\code_page.py "%DIST%" || exit /b 1
 
 tar -a -c -f "build-win\dist\%NAME%.zip" -C "build-win\dist\%NAME%" BattleTech || exit /b 1
+rem The portable zip for people, <zip>-portable.zip (rekit/portable.h): the same folder with portable.txt, which keeps
+rem the launcher's files, and the games it installs, in its folder. The usual zip above stays unmarked: launchers up
+rem to 2.3.3 update a zip copy from any BattleTech-Launcher-* ending in -win64.zip and would take the mark, so this
+rem name never ends so (docs/launcher.md, Portable). The mark goes again before the Setup is made from this folder.
+copy /y tools\windows\dist\portable.txt "%DIST%\portable.txt" >nul || exit /b 1
+tar -a -c -f "build-win\dist\%NAME%-portable.zip" -C "build-win\dist\%NAME%" BattleTech || exit /b 1
+del "%DIST%\portable.txt" || exit /b 1
 
 rem The installer, BattleTech-Launcher-Setup-<version>.exe (tools\windows\installer.iss),
 rem with Inno Setup's compiler: iscc on the PATH (scoop's shim), else its usual folders.
@@ -114,3 +122,4 @@ echo Setup:   build-win\dist\%MW3_PKG_STEM%-Setup-%VER%.exe
 :done
 echo Package: %DIST%
 echo Zip:     build-win\dist\%NAME%.zip
+echo Portable: build-win\dist\%NAME%-portable.zip

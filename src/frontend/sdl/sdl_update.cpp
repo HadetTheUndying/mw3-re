@@ -730,6 +730,9 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
   for (fs::recursive_directory_iterator it(staged, ec), end; !ec && it != end; it.increment(ec))
     if (it->is_regular_file(ec) && it->path().filename() != ".rebuild-staging")  // sdl_games' mark, not the package's
       files.push_back(it->path().lexically_relative(staged));
+  // The zip's portable.txt (every Windows zip ships it) is never put in place: the copy stays as it was, portable with
+  // its own mark or not without one, as a game's update keeps what its folder had (sdl_games; rekit/portable.h).
+  files.erase(std::remove(files.begin(), files.end(), fs::path(rekit::kPortableMark)), files.end());
   // In name order, the launcher itself last: a failure leaves the running program untouched as long as it can.
   std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
     const bool ae = a == kLauncherExe, be = b == kLauncherExe;

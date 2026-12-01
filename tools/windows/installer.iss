@@ -113,7 +113,8 @@ LicenseFile={#Dist}\LICENSE.txt
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#Dist}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Never portable: the zip's portable.txt (and any user-data) stays out of the Setup (rekit/portable.h).
+Source: "{#Dist}\*"; DestDir: "{app}"; Excludes: "\portable.txt,\user-data"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifdef FailForTest
 Source: "{#Dist}\README.txt"; DestDir: "{app}"; DestName: "fail-for-test.txt"; BeforeInstall: FailForTest
 #endif

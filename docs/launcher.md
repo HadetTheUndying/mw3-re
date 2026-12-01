@@ -2089,6 +2089,17 @@ keeps what the folder had (the lead, 2026-11-30). A `portable.txt` in the copy's
 launcher's install), so the zip's replaces it. One the list doesn't name is the player's file, kept in place as their
 data (`data_of`), so the zip's is dropped. Either way the copy stays portable.
 
+Windows packages come as two zips from one folder (the lead, 2026-11-30): the usual one, unmarked, which every updater
+fetches, and `<zip>-portable.zip` with `portable.txt`, for people. Released clients never strip the mark: kits'
+in-game updates and launchers' game installs fetch by exact name (the catalog's `files`, then `assets`; the recipe),
+launchers up to 2.3.3 update themselves from any `BattleTech-Launcher-*` ending in `-win64.zip` and put every file in
+place. So the portable zip has no catalog, recipe or old-name entry (`old_names.py` skips it), its name never ends in
+`-win64.zip`, and the mark is deleted before the Setup is made (its `Excludes` leaves it out too).
+`tools/package/test_zip_portable.py` holds `package.cmd`, `installer.iss`, `combined.cmd` and `old_names.py` to that.
+As a second guard for clients from now on, the launcher's update in place (`install_portable`) never puts a zip's mark
+in place: a zip copy without one stays a usual launcher (its games in the usual folders), one with its own keeps it.
+Test: `sdl_update_replaces_a_portable_copy_in_place` (break: the zip's mark put in place: caught on both copies).
+
 Later: an MW3 linked elsewhere (a Setup's, another zip's) keeps its own folder whatever the launcher's. The fix is to
 pass `--write-dir` to mw3, as to mw3pm.
 

@@ -71,6 +71,13 @@ the launcher keeps all of them, and installing a new version keeps them too.
 Your original games are only read, never changed. To keep your data on
 another drive: GAME FILES, MY DATA FOLDER.
 
+The portable zip (its name ends in -portable.zip) has a portable.txt beside
+mw3launcher.exe, which keeps the launcher's settings, and the games it
+installs with their saves, in its own folder instead, with nothing in
+%APPDATA% or %LOCALAPPDATA%. Each game's first start copies in your pilots and
+saves from the folder above, if there are any. Delete portable.txt to use the
+folders above. The usual zip and the Setup are not portable.
+
 Reporting a bug
 ---------------
 Open an issue at https://github.com/telltaleatheist/mw3-re/issues for the

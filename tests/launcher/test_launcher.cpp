@@ -3146,7 +3146,8 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
   const std::string zip = (dir / "MW3-Rebuild-9.0.0-win64.zip").string();
   fs::create_directories(dir, ec);
   write_zip(zip, {{"BattleTech/" + exe, "new launcher"}, {"BattleTech/SDL3.dll", "new SDL3.dll"},
-                  {"BattleTech/assets/launcher/font.ttf", "new font"}, {"BattleTech/assets/launcher/new.png", "new png"}});
+                  {"BattleTech/assets/launcher/font.ttf", "new font"}, {"BattleTech/assets/launcher/new.png", "new png"},
+                  {"BattleTech/portable.txt", "the zip's mark"}});
   // Replaced: every file of the zip in place, the player's kept, nothing aside left (nothing here is running).
   const fs::path good = copy_at("good");
   const sdlfe::Installed in = sdlfe::install_portable(zip, good.string());
@@ -3159,6 +3160,12 @@ TEST(sdl_update_replaces_a_portable_copy_in_place) {
     return read(c / "MechWarrior 3" / "rebuild-game-folder.txt") == "mw3" && read(c / "MechWarrior 3" / "install" / "SDL3.dll.update-old") == "the game's";
   };
   EXPECT(game_kept(good));
+  // The zip's portable.txt stays out: a copy without one isn't made portable, one with its own keeps it as it was.
+  EXPECT(!fs::exists(good / "portable.txt", ec));
+  const fs::path marked = copy_at("marked");
+  std::ofstream(marked / "portable.txt") << "the player's mark";
+  EXPECT(sdlfe::install_portable(zip, marked.string()).ok && read(marked / exe) == "new launcher");
+  EXPECT(read(marked / "portable.txt") == "the player's mark" && !fs::exists(marked / "portable.txt.update-old", ec));
   // One file that cannot be put in place (a file where the zip has a folder): all undone, the copy as it was.
   const fs::path bad = copy_at("bad");
   fs::remove_all(bad / "assets", ec);

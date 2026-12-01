@@ -4,6 +4,8 @@ docs/release.md, Old names). Run on a release folder before tools/package/sums.p
     python3 -I tools/package/old_names.py <folder>          make the copies
     python3 -I tools/package/old_names.py --check <folder>  after sums.py: every new name has its old-name copy, the
                                                             same bytes, both listed in SHA256SUMS (exit 1 otherwise)
+
+A portable zip (<zip>-portable.zip) takes no old name: it is for people, and no released copy asks for it.
 """
 import hashlib
 import pathlib
@@ -30,6 +32,11 @@ def pairs(list_file):
     return out
 
 
+def takes_old_name(p):
+    """A release file that gets an old-name copy: every file but the portable zip (docs/windows.md, Packaging)."""
+    return p.is_file() and not p.name.endswith('-portable.zip')
+
+
 def check(folder):
     sums = {}
     listed = folder / 'SHA256SUMS'
@@ -40,7 +47,7 @@ def check(folder):
                 sums[n] = h
     bad = []
     for new, old in pairs(pathlib.Path(__file__).with_name('old_names.txt')):
-        found = sorted(p for p in folder.iterdir() if p.is_file() and p.name.startswith(new))
+        found = sorted(p for p in folder.iterdir() if takes_old_name(p) and p.name.startswith(new))
         if not found:
             bad.append(f'no file named {new}*')
         for f in found:
@@ -67,7 +74,7 @@ def main():
     folder = pathlib.Path(sys.argv[1])
     made = 0
     for new, old in pairs(pathlib.Path(__file__).with_name('old_names.txt')):
-        for f in sorted(p for p in folder.iterdir() if p.is_file() and p.name.startswith(new)):
+        for f in sorted(p for p in folder.iterdir() if takes_old_name(p) and p.name.startswith(new)):
             copy = folder / (old + f.name[len(new):])
             shutil.copyfile(f, copy)
             if digest(copy) != digest(f):
