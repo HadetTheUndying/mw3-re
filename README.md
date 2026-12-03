@@ -1,5 +1,7 @@
 # MechWarrior 3 Rebuild
 
+**Website:** [reverse-engineered.com](https://reverse-engineered.com/), with the launcher, every game's page and the downloads.
+
 > **This is the download page; the code now lives in its own repos.** Get the
 > game from [Releases](../../releases) as always, and report bugs in
 > [Issues](../../issues). On 2026-11-21 the project was split into one repo
